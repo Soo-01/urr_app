@@ -32,8 +32,8 @@ const _designW = 1600.0;
 const _designH = 900.0;
 const _ovenRect = Rect.fromLTWH(360, 150, 880, 690); // 오븐 몸체
 const _cavity = Rect.fromLTWH(470, 300, 660, 470); // 오븐 속 (닫히면 문이 덮는 곳)
-const _foodFar = Offset(800, 540); // 바게트가 들어가는 깊숙한 끝 (오븐 가운데)
-const _foodNear = Offset(760, 905); // 플레이어 쪽 화면 앞
+const _foodFar = Offset(800, 715); // 바게트가 들어가는 깊숙한 끝 (문이 들리면 먼저 열리는 아래쪽 가운데)
+const _foodNear = Offset(560, 950); // 화면 앞, 장갑 반대쪽 (오른팔이면 왼쪽 아래)
 
 /// ImageShader용 단위 행렬 (Matrix4는 Flame·Flutter 양쪽에 있어 이름이 겹친다).
 final _identity = Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -258,9 +258,9 @@ class OvenDoorFlameGame extends FlameGame {
 
   // ─── 렌더 (1인칭, 컨셉 이미지 docs/오븐게임_컨셉_이미지_20261005.png 구도) ───
   //
-  // 오른팔: 경첩은 오른쪽(플레이어 쪽), 장갑이 문 끝을 잡고 오른쪽 앞으로 당겨 연다.
-  // 다 열리면 문은 오른쪽에 날개처럼 접히고, 바게트는 가운데로 들어가고 나온다.
-  // 왼팔(lShoulderRo)이면 문·장갑만 좌우로 뒤집는다(글자는 뒤집지 않는다).
+  // 문은 위쪽 경첩. 장갑이 문 아래 끝의 플레이어 쪽(오른팔이면 오른쪽)을 잡고 위로
+  // 들어 올려 연다. 다 열리면 문이 위로 젖혀져 오븐 속이 드러나고, 바게트는 가운데로
+  // 들어가고 나온다. 왼팔(lShoulderRo)이면 장갑 위치만 좌우로 뒤집는다.
   // 에셋(assets/images/oven_door/*.png)이 있으면 쓰고, 없으면 도형으로 그린다.
 
   @override
@@ -278,8 +278,10 @@ class OvenDoorFlameGame extends FlameGame {
       _drawGhostDoor(canvas);
       _drawDoor(canvas);
     });
-    _drawFood(canvas);
-    _mirrored(canvas, () => _drawGlove(canvas));
+    _mirrored(canvas, () {
+      _drawFood(canvas);
+      _drawGlove(canvas);
+    });
     _drawHud(canvas);
     _drawGuide(canvas);
     for (final p in _popups) {
@@ -394,21 +396,20 @@ class OvenDoorFlameGame extends FlameGame {
         Paint()..color = const Color(0xFFFF7043));
   }
 
-  /// 문 네 꼭짓점 [끝 위, 경첩 위, 경첩 아래, 끝 아래]. 오른팔 기준(경첩 오른쪽).
-  /// 열릴수록 문 끝이 플레이어 쪽으로 다가오며 오른쪽으로 가고 커진다.
+  /// 문 네 꼭짓점 [경첩 왼쪽, 경첩 오른쪽, 끝 오른쪽, 끝 왼쪽]. 경첩은 오븐 속 위쪽.
+  /// 열릴수록 아래 끝이 위로 올라가며 플레이어 쪽으로 다가와 넓어진다.
   List<Offset> _doorQuad(double open) {
-    final theta = open * 85 * pi / 180;
-    final w = _cavity.width;
-    final hingeX = _cavity.right;
-    final freeX = hingeX - w * cos(theta) + w * 0.25 * sin(theta);
-    final grow = 1 + 0.35 * sin(theta);
-    final cy = _cavity.center.dy;
-    final halfH = _cavity.height / 2;
+    final theta = open * 80 * pi / 180;
+    final h = _cavity.height;
+    final hingeY = _cavity.top;
+    final freeY = hingeY + h * cos(theta) - h * 0.2 * sin(theta);
+    final halfW = _cavity.width / 2 * (1 + 0.3 * sin(theta));
+    final cx = _cavity.center.dx;
     return [
-      Offset(freeX, cy - halfH * grow),
-      Offset(hingeX, _cavity.top),
-      Offset(hingeX, _cavity.bottom),
-      Offset(freeX, cy + halfH * grow),
+      Offset(_cavity.left, hingeY),
+      Offset(_cavity.right, hingeY),
+      Offset(cx + halfW, freeY),
+      Offset(cx - halfW, freeY),
     ];
   }
 
@@ -437,13 +438,12 @@ class OvenDoorFlameGame extends FlameGame {
       c.drawPath(_quadPath(glass), _outline(4));
     }
     c.drawPath(_quadPath(q), _outline(7));
-    // 손잡이: 문 끝 가까이 세로 막대
-    final top = Offset.lerp(q[0], q[1], 0.07)!;
-    final bottom = Offset.lerp(q[3], q[2], 0.07)!;
-    final mid = Offset.lerp(top, bottom, 0.5)!;
+    // 손잡이: 아래 끝 가까이 가로 막대
+    final left = Offset.lerp(q[3], q[0], 0.08)!;
+    final right = Offset.lerp(q[2], q[1], 0.08)!;
     c.drawLine(
-        Offset.lerp(mid, top, 0.35)!,
-        Offset.lerp(mid, bottom, 0.35)!,
+        Offset.lerp(left, right, 0.15)!,
+        Offset.lerp(left, right, 0.85)!,
         Paint()
           ..color = const Color(0xFFBDBDBD)
           ..strokeWidth = 16
@@ -466,8 +466,8 @@ class OvenDoorFlameGame extends FlameGame {
   /// 장갑: 문 손잡이를 잡고 같이 움직인다. 소매는 화면 아래 플레이어 쪽에서 들어온다.
   void _drawGlove(Canvas c) {
     final q = _doorQuad(doorOpen);
-    final grip =
-        Offset.lerp(Offset.lerp(q[0], q[3], 0.5)!, Offset.lerp(q[1], q[2], 0.5)!, 0.07)!;
+    final grip = Offset.lerp(
+        Offset.lerp(q[3], q[0], 0.08)!, Offset.lerp(q[2], q[1], 0.08)!, 0.8)!;
     c.drawLine(
         grip + const Offset(30, 90),
         const Offset(1560, 940),
