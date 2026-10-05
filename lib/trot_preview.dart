@@ -1,24 +1,7 @@
-// 임시 프리뷰 진입점 — 게임 허브(게임 선택 + 난이도/설정)로 진입.
+// 예전 프리뷰 진입점 — 이제 lib/dev_preview.dart를 그대로 쓴다.
+// 게임 탭·허브가 프로필 + ROM 측정을 요구하게 바뀌어, 테스트 사용자를 넣는
+// dev_preview로 옮겼다. 기존 실행 명령이 깨지지 않도록 이름만 남겨 둔다.
 // 실행: flutter run -d <device> -t lib/trot_preview.dart
-// 게임 허브에서 게임을 고르고 난이도·시간·Brunnstrom 등을 설정한 뒤 시작.
-// BT 미연결이면 각 게임이 자동으로 슬라이더(시뮬) 입력 모드로 동작.
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'dev_preview.dart' as dev_preview;
 
-import 'generated/l10n.dart';
-import 'bluetooth.dart';
-import 'games/game_hub.dart';
-
-void main() {
-  WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setPreferredOrientations([
-    DeviceOrientation.landscapeLeft,
-    DeviceOrientation.landscapeRight,
-  ]);
-  runApp(MaterialApp(
-    debugShowCheckedModeBanner: false,
-    localizationsDelegates: AppLocalizations.localizationsDelegates,
-    supportedLocales: AppLocalizations.supportedLocales,
-    home: GameHubScreen(bluetoothService: BluetoothService()),
-  ));
-}
+void main() => dev_preview.main();
