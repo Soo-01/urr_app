@@ -59,6 +59,14 @@ void _text(Canvas c, String t, Offset at, double fontSize, Color color,
   fill.paint(c, origin);
 }
 
+/// 각도가 들어올 때마다 onData를 부른다. 모터 워치독은 수신이 3초 끊기면 모터를
+/// 멈추므로, 저항을 쓰는 게임은 수신할 때마다 알려야 한다.
+Stream<double> withHeartbeat(Stream<double> source, void Function() onData) =>
+    source.map((a) {
+      onData();
+      return a;
+    });
+
 class _Popup {
   final String text;
   final Color color;
@@ -73,6 +81,9 @@ class OvenDoorFlameGame extends FlameGame {
   final bool showElbowGuide;
   final void Function(GameResult) onGameEnd;
 
+  /// 저항을 걸어야 할 때 true, 풀어야 할 때 false로 한 번씩 불린다.
+  final void Function(bool active)? onResistanceChanged;
+
   late final OvenSession session;
   StreamSubscription<double>? _sub;
 
@@ -85,6 +96,7 @@ class OvenDoorFlameGame extends FlameGame {
   double _recordClock = 0;
   final List<AngleRecord> _history = [];
   final List<_Popup> _popups = [];
+  bool _resistanceOn = false;
 
   OvenDoorFlameGame({
     this.rawAngleStream,
@@ -92,6 +104,7 @@ class OvenDoorFlameGame extends FlameGame {
     required this.onGameEnd,
     this.resistanceKg = 0,
     this.showElbowGuide = false,
+    this.onResistanceChanged,
   });
 
   @override
@@ -114,7 +127,19 @@ class OvenDoorFlameGame extends FlameGame {
     _raw = config.normalizer.denormalize(_p);
   }
 
-  void togglePause() => userPaused = !userPaused;
+  void togglePause() {
+    userPaused = !userPaused;
+    if (isLoaded) _syncResistance();
+  }
+
+  /// 넣기·꺼내기 단계에서만 저항을 건다. 카운트다운·쉬는 시간·결과·일시정지에는 푼다.
+  void _syncResistance() {
+    final wanted =
+        _started && !_ended && resistanceWanted(session.phase, paused: userPaused);
+    if (wanted == _resistanceOn) return;
+    _resistanceOn = wanted;
+    onResistanceChanged?.call(wanted);
+  }
 
   @override
   void update(double dt) {
@@ -135,6 +160,7 @@ class OvenDoorFlameGame extends FlameGame {
       _onEvent(e);
     }
     _record(dt, events);
+    _syncResistance();
     if (session.isFinished) endGame();
   }
 
@@ -461,10 +487,21 @@ class _OvenDoorGameState extends State<OvenDoorGame> {
     _isSim = !widget.bluetoothService.isConnected();
     _motor = GameMotorController(bt: widget.bluetoothService);
     _game = OvenDoorFlameGame(
-      rawAngleStream: _isSim ? null : _motor.angleStream,
+      rawAngleStream:
+          _isSim ? null : withHeartbeat(_motor.angleStream, _motor.notifyDataReceived),
       config: widget.config,
       resistanceKg: widget.resistanceKg,
       showElbowGuide: !_isSim,
+      onResistanceChanged: (active) {
+        if (_isSim) return;
+        final kg = _game.session.params.resistanceKg; // 4단계·바깥돌림 조건은 여기서 이미 반영됨
+        if (kg <= 0) return;
+        if (active) {
+          _motor.startIsotonic(kg);
+        } else {
+          _motor.safeStop();
+        }
+      },
       onGameEnd: (r) {
         _motor.safeStop();
         _motor.dispose();
@@ -477,10 +514,7 @@ class _OvenDoorGameState extends State<OvenDoorGame> {
     if (!_isSim) {
       _motor.selectJoint(widget.config.bodyPart);
       _motor.startWatchdog();
-      final resistance = widget.config.canUseResistance
-          ? widget.resistanceKg.clamp(0.0, OvenRules.maxResistanceKg)
-          : 0.0;
-      if (resistance > 0) _motor.startIsotonic(resistance);
+      // 저항은 카운트다운이 끝나고 넣기·꺼내기 단계에 들어갈 때 onResistanceChanged로 건다.
     }
   }
 

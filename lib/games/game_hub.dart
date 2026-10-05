@@ -21,6 +21,12 @@ import 'games/bowling_game.dart';
 import 'games/trot_rhythm_game.dart';
 import 'games/tug_of_war_game.dart';
 
+/// 환자의 측정 가동범위(PROM/AROM)로 각도를 정규화해야 하는 게임.
+/// 나머지 게임은 아직 고정 범위(-100°~100°)를 쓴다.
+const Set<String> gamesNeedingMeasuredRom = {'shield_guard', 'oven_door'};
+
+bool gameNeedsMeasuredRom(String gameId) => gamesNeedingMeasuredRom.contains(gameId);
+
 class GameHubScreen extends StatelessWidget {
   final BluetoothService bluetoothService;
   const GameHubScreen({super.key, required this.bluetoothService});
@@ -281,7 +287,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (!_romInitialized && widget.gameId == 'shield_guard') {
+    if (!_romInitialized && gameNeedsMeasuredRom(widget.gameId)) {
       _romInitialized = true;
       _loadRomForSelectedJoint(rebuild: false);
     }
@@ -440,14 +446,14 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
             onChanged: (value) {
               if (value != null) {
                 setState(() => _joint = value);
-                if (widget.gameId == 'shield_guard') {
+                if (gameNeedsMeasuredRom(widget.gameId)) {
                   _loadRomForSelectedJoint();
                 }
               }
             },
           ),
           const SizedBox(height: 20),
-          if (widget.gameId == 'shield_guard') ...[
+          if (gameNeedsMeasuredRom(widget.gameId)) ...[
             Text(
               isKoreanLocale(loc) ? '게임 적용 가동 범위' : 'Game ROM range',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
@@ -618,18 +624,18 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
     }
 
     final measuredRom = userProvider.measuredRomForPart(_joint);
-    if (widget.gameId == 'shield_guard' && measuredRom == null) {
+    if (gameNeedsMeasuredRom(widget.gameId) && measuredRom == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(isKorean
-              ? '방패 수비대에 사용할 관절의 PROM 또는 AROM을 먼저 측정해 주세요.'
-              : 'Measure PROM or AROM for the selected Shield Guard joint first.'),
+              ? '이 게임에 사용할 관절의 PROM 또는 AROM을 먼저 측정해 주세요.'
+              : 'Measure PROM or AROM for the joint used by this game first.'),
         ),
       );
       return;
     }
     late final AngleNormalizer normalizer;
-    if (widget.gameId == 'shield_guard') {
+    if (gameNeedsMeasuredRom(widget.gameId)) {
       final minAngle = double.tryParse(_romMinController.text.trim());
       final maxAngle = double.tryParse(_romMaxController.text.trim());
       if (minAngle == null ||

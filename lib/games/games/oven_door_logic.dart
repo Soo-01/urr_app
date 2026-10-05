@@ -33,6 +33,8 @@ class OvenRules {
   static const double graceTime = 0.3;
 
   static const double bakeTime = 8.0; // 굽는 시간(휴식)
+  /// 넣은 뒤 문을 닫지 못해도 이 시간이 지나면 굽기로 넘어간다(경직·센서 드리프트 대비).
+  static const double autoCloseTime = 5.0;
   static const double resultTime = 2.0; // 결과 연출
   static const double maxSessionSeconds = 480; // 8분
 
@@ -82,7 +84,11 @@ class OvenParams {
     const window = {1: 16.0, 2: 14.0, 3: 12.0, 4: 10.0, 5: 8.0};
     const goal = {1: 4, 2: 5, 3: 6, 4: 7, 5: 8};
 
-    final allowed = config.canUseResistance ? resistanceKg : 0.0;
+    // 저항은 4단계 이상, 그리고 바깥돌림 관절에서만 건다. 다른 관절(예: 90°로
+    // 고정해야 할 팔꿈치)에 힘이 걸리면 안 된다.
+    final allowed = config.canUseResistance && config.bodyPart == 'rShoulderRo'
+        ? resistanceKg
+        : 0.0;
     return OvenParams(
       food: foods[level]!,
       requiredOpen: required[level]!,
@@ -110,6 +116,11 @@ enum OvenPhase {
 }
 
 enum FoodOutcome { done, dropped, burnt }
+
+/// 모터 저항을 걸어야 하는 때. 문을 열고 버티는 단계에서만 걸고, 쉬는 시간·결과
+/// 연출·일시정지에는 끈다.
+bool resistanceWanted(OvenPhase phase, {required bool paused}) =>
+    !paused && (phase == OvenPhase.inserting || phase == OvenPhase.takingOut);
 
 /// 한 판의 진행 상태. 화면은 매 프레임 update(dt, door)를 부르고 이벤트로 연출한다.
 class OvenSession {
@@ -177,7 +188,12 @@ class OvenSession {
           _enter(OvenPhase.closing);
         });
       case OvenPhase.closing:
-        if (_door < OvenRules.closedBelow) _enter(OvenPhase.baking);
+        if (_door < OvenRules.closedBelow) {
+          _enter(OvenPhase.baking);
+        } else if (_phaseTime >= OvenRules.autoCloseTime) {
+          events.add(const OvenEvent('auto_close'));
+          _enter(OvenPhase.baking);
+        }
       case OvenPhase.baking:
         if (_phaseTime >= OvenRules.bakeTime) {
           // 큰 dt로 굽는 시간을 한참 넘겨 들어올 수 있다. 넘긴 만큼을 꺼내기

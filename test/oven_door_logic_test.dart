@@ -235,6 +235,40 @@ void main() {
     });
   });
 
+  group('최종 리뷰 반영', () {
+    test('관절이 rShoulderRo가 아니면 저항이 걸리지 않는다', () {
+      final elbow = GameConfig(
+        normalizer: const AngleNormalizer(minAngle: -30, maxAngle: 60),
+        difficultyLevel: 3,
+        bodyPart: 'rElbow',
+        brunnstromStage: BrunnstromStage.stage5,
+      );
+      expect(OvenParams.fromConfig(elbow, resistanceKg: 2).resistanceKg, 0);
+    });
+
+    test('문을 닫지 못해도 자동 닫힘 시간이 지나면 굽기로 넘어간다', () {
+      final s = OvenSession(_params);
+      _hold(s, 0.9, 2.1); // 넣기 완료
+      final events = _hold(s, 0.9, OvenRules.autoCloseTime + 0.1); // 계속 연 채로
+      expect(events, contains('auto_close'));
+      expect(s.phase, OvenPhase.baking);
+    });
+
+    test('저항은 넣기·꺼내기 중에만 걸고, 일시정지면 끈다', () {
+      expect(resistanceWanted(OvenPhase.inserting, paused: false), isTrue);
+      expect(resistanceWanted(OvenPhase.takingOut, paused: false), isTrue);
+      expect(resistanceWanted(OvenPhase.inserting, paused: true), isFalse);
+      for (final phase in [
+        OvenPhase.closing,
+        OvenPhase.baking,
+        OvenPhase.result,
+        OvenPhase.finished,
+      ]) {
+        expect(resistanceWanted(phase, paused: false), isFalse, reason: '$phase');
+      }
+    });
+  });
+
   group('OvenSession 이상 입력', () {
     test('문 열림이 0~1을 벗어나도 잘린다', () {
       final s = OvenSession(_params);
