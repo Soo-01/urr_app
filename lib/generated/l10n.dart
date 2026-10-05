@@ -974,17 +974,17 @@ abstract class AppLocalizations {
   /// **'Carpenter Description'**
   String get carpenterDesc;
 
-  /// No description provided for @potionMaker.
+  /// No description provided for @ovenDoor.
   ///
   /// In en, this message translates to:
-  /// **'Potion Maker'**
-  String get potionMaker;
+  /// **'Oven Baking'**
+  String get ovenDoor;
 
-  /// No description provided for @potionMakerDesc.
+  /// No description provided for @ovenDoorDesc.
   ///
   /// In en, this message translates to:
-  /// **'Potion Maker Description'**
-  String get potionMakerDesc;
+  /// **'Rotate your shoulder outward to open the oven door and bake'**
+  String get ovenDoorDesc;
 
   /// No description provided for @mealHelper.
   ///

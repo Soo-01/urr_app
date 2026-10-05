@@ -454,10 +454,11 @@ class AppLocalizationsEn extends AppLocalizations {
   String get carpenterDesc => 'Carpenter Description';
 
   @override
-  String get potionMaker => 'Potion Maker';
+  String get ovenDoor => 'Oven Baking';
 
   @override
-  String get potionMakerDesc => 'Potion Maker Description';
+  String get ovenDoorDesc =>
+      'Rotate your shoulder outward to open the oven door and bake';
 
   @override
   String get mealHelper => 'Meal Helper';

@@ -453,10 +453,10 @@ class AppLocalizationsKo extends AppLocalizations {
   String get carpenterDesc => '목수 게임 설명';
 
   @override
-  String get potionMaker => '포션 제조';
+  String get ovenDoor => '오븐 굽기';
 
   @override
-  String get potionMakerDesc => '포션 제조 게임 설명';
+  String get ovenDoorDesc => '어깨를 바깥으로 돌려 오븐 문을 열고 음식을 구워요';
 
   @override
   String get mealHelper => '식사 도우미';

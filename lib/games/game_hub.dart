@@ -14,7 +14,7 @@ import 'games/cloud_painter_game.dart';
 import 'games/shield_guard_game.dart';
 import 'games/safe_cracker_game.dart';
 import 'games/carpenter_game.dart';
-import 'games/potion_maker_game.dart';
+import 'games/oven_door_game.dart';
 import 'games/meal_helper_game.dart';
 import 'games/swimming_game.dart';
 import 'games/bowling_game.dart';
@@ -57,6 +57,13 @@ class GameHubScreen extends StatelessWidget {
           description: loc.safeCrackerDesc,
           icon: Icons.lock_open,
           color: const Color(0xFFFFD54F),
+          joint: 'rShoulderRo'),
+      _GameInfo(
+          id: 'oven_door',
+          name: loc.ovenDoor,
+          description: loc.ovenDoorDesc,
+          icon: Icons.bakery_dining,
+          color: const Color(0xFFFF7043),
           joint: 'rShoulderRo'),
       _GameInfo(
           id: 'star_collector',
@@ -104,13 +111,6 @@ class GameHubScreen extends StatelessWidget {
           description: loc.carpenterDesc,
           icon: Icons.carpenter,
           color: const Color(0xFFFF9800),
-          joint: 'rElbow'),
-      _GameInfo(
-          id: 'potion_maker',
-          name: loc.potionMaker,
-          description: loc.potionMakerDesc,
-          icon: Icons.science,
-          color: const Color(0xFFAB47BC),
           joint: 'rElbow'),
     ];
 
@@ -259,6 +259,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
   int _duration = 60;
   BrunnstromStage _brunnstrom = BrunnstromStage.stage4;
   TugMode _tugMode = TugMode.cycle; // 줄다리기 전용: 힘 생성 방식
+  double _resistanceKg = 0; // 오븐 굽기 전용: 치료사가 고르는 저항(kg)
   CognitiveLevel _cognitive = CognitiveLevel.rich;
   String? _neglect;
   late String _joint;
@@ -353,7 +354,10 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                   .map((s) => ChoiceChip(
                         label: Text(s.label),
                         selected: _brunnstrom == s,
-                        onSelected: (_) => setState(() => _brunnstrom = s),
+                        onSelected: (_) => setState(() {
+                          _brunnstrom = s;
+                          if (s.level < 4) _resistanceKg = 0;
+                        }),
                       ))
                   .toList()),
 
@@ -389,6 +393,35 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                       : 'Hold a flexed posture to resist; relax and you get dragged off.'),
               style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
             ),
+            const SizedBox(height: 20),
+          ],
+          // 오븐 굽기 전용: 저항 (Brunnstrom 4단계 이상에서만)
+          if (widget.gameId == 'oven_door') ...[
+            Text(isKoreanLocale(loc) ? '저항 (근력)' : 'Resistance',
+                style: const TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Wrap(
+                spacing: 6,
+                children: [0.0, 1.0, 2.0, 3.0].map((kg) {
+                  final allowed = _brunnstrom.level >= 4 || kg == 0;
+                  return ChoiceChip(
+                    label: Text('${kg.toInt()}kg'),
+                    selected: _resistanceKg == kg,
+                    onSelected: allowed
+                        ? (_) => setState(() => _resistanceKg = kg)
+                        : null,
+                  );
+                }).toList()),
+            if (_brunnstrom.level < 4) ...[
+              const SizedBox(height: 8),
+              Text(
+                isKoreanLocale(loc)
+                    ? 'Brunnstrom 4단계 이상에서만 저항을 쓸 수 있습니다.'
+                    : 'Resistance is available from Brunnstrom stage 4.',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+              ),
+            ],
             const SizedBox(height: 20),
           ],
           // 인지 레벨
@@ -654,9 +687,11 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
       case 'carpenter':
         screen = CarpenterGame(
             bluetoothService: widget.bluetoothService, config: config);
-      case 'potion_maker':
-        screen = PotionMakerGame(
-            bluetoothService: widget.bluetoothService, config: config);
+      case 'oven_door':
+        screen = OvenDoorGame(
+            bluetoothService: widget.bluetoothService,
+            config: config,
+            resistanceKg: _resistanceKg);
       case 'meal_helper':
         screen = MealHelperGame(
             bluetoothService: widget.bluetoothService, config: config);
