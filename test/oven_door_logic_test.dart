@@ -12,7 +12,8 @@ GameConfig _config({int level = 3, BrunnstromStage stage = BrunnstromStage.stage
     );
 
 const _params = OvenParams(
-    food: FoodKind.bread,
+    food: OvenFoods.baguette,
+    loafLength: 1.2,
     requiredOpen: 0.5,
     holdTime: 2.0,
     takeOutWindow: 10.0,
@@ -41,7 +42,8 @@ void main() {
   group('OvenParams.fromConfig', () {
     test('레벨 1은 쿠키 — 적게 열고 짧게 버티고 여유 시간이 길다', () {
       final p = OvenParams.fromConfig(_config(level: 1));
-      expect(p.food, FoodKind.cookie);
+      expect(p.food, OvenFoods.baguette);
+      expect(p.loafLength, closeTo(0.6, 1e-9));
       expect(p.requiredOpen, closeTo(0.35, 1e-9));
       expect(p.holdTime, closeTo(1.0, 1e-9));
       expect(p.takeOutWindow, closeTo(16.0, 1e-9));
@@ -50,7 +52,8 @@ void main() {
 
     test('레벨 5는 케이크 — 많이 열고 오래 버티고 여유 시간이 짧다', () {
       final p = OvenParams.fromConfig(_config(level: 5));
-      expect(p.food, FoodKind.cake);
+      expect(p.food, OvenFoods.baguette);
+      expect(p.loafLength, closeTo(2.0, 1e-9));
       expect(p.requiredOpen, closeTo(0.85, 1e-9));
       expect(p.holdTime, closeTo(3.0, 1e-9));
       expect(p.takeOutWindow, closeTo(8.0, 1e-9));
@@ -81,15 +84,63 @@ void main() {
     });
 
     test('난이도 값이 범위를 벗어나도 표 안으로 잘린다', () {
-      expect(OvenParams.fromConfig(_config(level: 9)).food, FoodKind.cake);
-      expect(OvenParams.fromConfig(_config(level: 0)).food, FoodKind.cookie);
+      expect(OvenParams.fromConfig(_config(level: 9)).loafLength, closeTo(2.0, 1e-9));
+      expect(OvenParams.fromConfig(_config(level: 0)).loafLength, closeTo(0.6, 1e-9));
     });
   });
 
-  group('FoodKind', () {
-    test('한국어 이름', () {
-      expect(FoodKind.cookie.label, '쿠키');
-      expect(FoodKind.cake.label, '케이크');
+  group('OvenFood', () {
+    test('바게트는 레벨 1~5에서 0.6m~2.0m이고, 범위 밖 레벨은 끝값으로 잘린다', () {
+      const b = OvenFoods.baguette;
+      expect(b.label, '바게트');
+      expect(b.lengthAt(1), closeTo(0.6, 1e-9));
+      expect(b.lengthAt(5), closeTo(2.0, 1e-9));
+      expect(b.lengthAt(0), closeTo(0.6, 1e-9));
+      expect(b.lengthAt(9), closeTo(2.0, 1e-9));
+    });
+
+    test('다른 음식으로 바꾸면 그 음식의 길이가 쓰인다', () {
+      const roll = OvenFood(id: 'roll', label: '롤빵', lengthByLevel: [0.2, 0.3, 0.4, 0.5, 0.6]);
+      final p = OvenParams.fromConfig(_config(level: 2), food: roll);
+      expect(p.food.id, 'roll');
+      expect(p.loafLength, closeTo(0.3, 1e-9));
+    });
+  });
+
+  group('빵 길이와 팔 방향', () {
+    test('꺼내기를 끝내면 바게트 길이가 누적 빵 길이에 더해진다', () {
+      final s = _atTakeOut();
+      expect(s.breadLength, 0);
+      _hold(s, 0.9, 2.1);
+      expect(s.breadLength, closeTo(_params.loafLength, 1e-9));
+      expect(s.breadGoal, closeTo(_params.foodGoal * _params.loafLength, 1e-9));
+    });
+
+    test('떨어뜨리거나 탄 바게트는 길이에 더하지 않는다', () {
+      final burnt = _atTakeOut();
+      _hold(burnt, 0.0, _params.takeOutWindow + 0.1);
+      expect(burnt.breadLength, 0);
+
+      final dropped = _atTakeOut();
+      _hold(dropped, 0.9, 1.0);
+      _hold(dropped, 0.0, 0.5);
+      expect(dropped.lastOutcome, FoodOutcome.dropped);
+      expect(dropped.breadLength, 0);
+    });
+
+    test('관절 코드가 l로 시작하면 왼팔, 아니면 오른팔', () {
+      expect(armSideFor('lShoulderRo'), ArmSide.left);
+      expect(armSideFor('rShoulderRo'), ArmSide.right);
+    });
+
+    test('왼팔 바깥돌림(lShoulderRo)도 저항을 걸 수 있다', () {
+      const left = GameConfig(
+        normalizer: AngleNormalizer(minAngle: -30, maxAngle: 60),
+        difficultyLevel: 3,
+        bodyPart: 'lShoulderRo',
+        brunnstromStage: BrunnstromStage.stage5,
+      );
+      expect(OvenParams.fromConfig(left, resistanceKg: 2).resistanceKg, closeTo(2.0, 1e-9));
     });
   });
 
@@ -194,7 +245,8 @@ void main() {
 
     test('목표가 남았으면 다음 음식이 나온다', () {
       const two = OvenParams(
-          food: FoodKind.bread,
+          food: OvenFoods.baguette,
+          loafLength: 1.2,
           requiredOpen: 0.5,
           holdTime: 2.0,
           takeOutWindow: 10.0,
@@ -293,7 +345,8 @@ void main() {
 
     test('가동범위가 없어 문이 절반에서 멈춰도 8분까지 진행된다', () {
       const hard = OvenParams(
-          food: FoodKind.cake,
+          food: OvenFoods.baguette,
+          loafLength: 2.0,
           requiredOpen: 0.85,
           holdTime: 3.0,
           takeOutWindow: 8.0,

@@ -6,17 +6,37 @@ import '../game_base.dart';
 /// 설계: docs/superpowers/specs/2026-09-29-oven-door-design.md
 /// ============================================================================
 
-enum FoodKind { cookie, muffin, bread, pizza, cake }
+/// 오븐에 넣는 음식. 지금은 바게트 하나지만, 같은 형식으로 항목을 만들어
+/// OvenParams.fromConfig(food:)에 넘기면 다른 음식으로 바꿀 수 있다.
+class OvenFood {
+  /// 에셋 파일 이름에 쓴다: assets/images/oven_door/food_<id>.png
+  final String id;
 
-extension FoodKindLabel on FoodKind {
-  String get label => switch (this) {
-        FoodKind.cookie => '쿠키',
-        FoodKind.muffin => '머핀',
-        FoodKind.bread => '식빵',
-        FoodKind.pizza => '피자',
-        FoodKind.cake => '케이크',
-      };
+  /// 화면에 보이는 이름.
+  final String label;
+
+  /// 레벨 1~5에서 음식 하나의 길이(m). 꺼낼 때 이만큼 길게 나온다.
+  final List<double> lengthByLevel;
+
+  const OvenFood({required this.id, required this.label, required this.lengthByLevel});
+
+  double lengthAt(int level) => lengthByLevel[level.clamp(1, lengthByLevel.length) - 1];
 }
+
+class OvenFoods {
+  OvenFoods._();
+
+  static const baguette = OvenFood(
+    id: 'baguette',
+    label: '바게트',
+    lengthByLevel: [0.6, 0.9, 1.2, 1.6, 2.0],
+  );
+}
+
+/// 어느 팔로 하는지. 화면의 문·장갑을 좌우로 뒤집는 데 쓴다.
+enum ArmSide { left, right }
+
+ArmSide armSideFor(String bodyPart) => bodyPart.startsWith('l') ? ArmSide.left : ArmSide.right;
 
 /// 규칙 상수. 실기기 QA에서 이 값들을 조정한다.
 class OvenRules {
@@ -47,7 +67,10 @@ class OvenRules {
 
 /// GameConfig와 치료사가 고른 저항에서 뽑아낸 수치 (스펙 6장).
 class OvenParams {
-  final FoodKind food;
+  final OvenFood food;
+
+  /// 이번 레벨의 음식 하나 길이(m).
+  final double loafLength;
 
   /// 음식이 들어갈 만큼 열어야 하는 문 열림 비율 (0~1).
   final double requiredOpen;
@@ -63,6 +86,7 @@ class OvenParams {
 
   const OvenParams({
     required this.food,
+    required this.loafLength,
     required this.requiredOpen,
     required this.holdTime,
     required this.takeOutWindow,
@@ -70,27 +94,22 @@ class OvenParams {
     required this.resistanceKg,
   });
 
-  factory OvenParams.fromConfig(GameConfig config, {double resistanceKg = 0}) {
+  factory OvenParams.fromConfig(GameConfig config,
+      {double resistanceKg = 0, OvenFood food = OvenFoods.baguette}) {
     final level = config.difficultyLevel.clamp(1, 5);
-    const foods = {
-      1: FoodKind.cookie,
-      2: FoodKind.muffin,
-      3: FoodKind.bread,
-      4: FoodKind.pizza,
-      5: FoodKind.cake,
-    };
     const required = {1: 0.35, 2: 0.45, 3: 0.55, 4: 0.70, 5: 0.85};
     const hold = {1: 1.0, 2: 1.5, 3: 2.0, 4: 2.5, 5: 3.0};
     const window = {1: 16.0, 2: 14.0, 3: 12.0, 4: 10.0, 5: 8.0};
     const goal = {1: 4, 2: 5, 3: 6, 4: 7, 5: 8};
 
-    // 저항은 4단계 이상, 그리고 바깥돌림 관절에서만 건다. 다른 관절(예: 90°로
+    // 저항은 4단계 이상, 그리고 바깥돌림 관절(좌우 ShoulderRo)에서만 건다. 다른 관절(예: 90°로
     // 고정해야 할 팔꿈치)에 힘이 걸리면 안 된다.
-    final allowed = config.canUseResistance && config.bodyPart == 'rShoulderRo'
+    final allowed = config.canUseResistance && config.bodyPart.endsWith('ShoulderRo')
         ? resistanceKg
         : 0.0;
     return OvenParams(
-      food: foods[level]!,
+      food: food,
+      loafLength: food.lengthAt(level),
       requiredOpen: required[level]!,
       holdTime: hold[level]!,
       takeOutWindow: window[level]!,
@@ -142,6 +161,7 @@ class OvenSession {
   int _misses = 0;
   FoodOutcome? _lastOutcome;
   final List<FoodOutcome> _shelf = [];
+  double _breadLength = 0;
 
   OvenPhase get phase => _phase;
   double get phaseTime => _phaseTime;
@@ -162,6 +182,12 @@ class OvenSession {
   double get elapsed => _elapsed;
   FoodOutcome? get lastOutcome => _lastOutcome;
   List<FoodOutcome> get shelf => List.unmodifiable(_shelf);
+
+  /// 완성해 꺼낸 음식 길이의 합(m). 떨어뜨리거나 탄 것은 넣지 않는다.
+  double get breadLength => _breadLength;
+
+  /// 목표 개수를 모두 완성했을 때의 길이(m).
+  double get breadGoal => params.foodGoal * params.loafLength;
   bool get isFinished => _phase == OvenPhase.finished;
   double get accuracy => (_hits + _misses) == 0 ? 0 : _hits / (_hits + _misses);
 
@@ -267,6 +293,7 @@ class OvenSession {
           (OvenRules.speedBonusMax * remaining / params.takeOutWindow).round();
       events.add(const OvenEvent('take_done'));
       _shelf.add(FoodOutcome.done);
+      _breadLength += params.loafLength;
       _finishFood(FoodOutcome.done);
     });
     if (_phase == OvenPhase.takingOut && _phaseTime >= params.takeOutWindow) {

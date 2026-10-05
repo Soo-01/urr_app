@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:ui' as ui;
+import 'dart:typed_data';
 
 import 'package:flame/game.dart';
 import 'package:flutter/material.dart';
@@ -14,24 +16,38 @@ import 'oven_door_logic.dart';
 /// ============================================================================
 /// [E3] 오븐 문 열기 — 화면
 /// 관절: 오른쪽 어깨 바깥돌림 (rShoulderRo), 팔꿈치 90°
-/// 문은 왼쪽 경첩, 오른쪽으로 열린다 — 오른팔 바깥돌림에서 손이 가는 방향과 같다.
+/// 1인칭: 오븐은 가운데, 장갑은 고른 팔 쪽 문 끝을 잡고 바깥으로 당겨 연다.
+/// 바게트는 가운데로 들어가고, 꺼낼 때 앞으로 길게 뻗어 나온다.
 /// 규칙은 oven_door_logic.dart, 설계는 docs/superpowers/specs/2026-09-29-oven-door-design.md
-/// Phase 1: 스프라이트 없이 Canvas 도형 (좌표는 1600×900 기준)
+/// 에셋(assets/images/oven_door/)이 있으면 쓰고, 없으면 Canvas 도형으로 그린다. 좌표는 1600×900.
 /// ============================================================================
 
 const _ink = Color(0xFF3B2A1A);
 const _cream = Color(0xFFFFF7E6);
 const _creamDeep = Color(0xFFFFE2B0);
-const _wood = Color(0xFFC68B59);
-const _metal = Color(0xFF90A4AE);
 const _good = Color(0xFF2E7D32);
 const _warn = Color(0xFFE64A19);
 
 const _designW = 1600.0;
 const _designH = 900.0;
-const _ovenRect = Rect.fromLTWH(420, 180, 520, 520); // 오븐 몸체
-const _hinge = Offset(420, 440); // 문 경첩 (왼쪽 가운데)
-const _doorLen = 520.0; // 문 길이 (열리면 오른쪽으로 뻗는다)
+const _ovenRect = Rect.fromLTWH(360, 150, 880, 690); // 오븐 몸체
+const _cavity = Rect.fromLTWH(470, 300, 660, 470); // 오븐 속 (닫히면 문이 덮는 곳)
+const _foodFar = Offset(800, 540); // 바게트가 들어가는 깊숙한 끝 (오븐 가운데)
+const _foodNear = Offset(760, 905); // 플레이어 쪽 화면 앞
+
+/// ImageShader용 단위 행렬 (Matrix4는 Flame·Flutter 양쪽에 있어 이름이 겹친다).
+final _identity = Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+
+/// 에셋 이름 → 파일 (assets/images/oven_door/). 없으면 도형으로 대신 그린다.
+const _assetFiles = {
+  'bg': 'bg_bakery.png',
+  'oven': 'oven_body.png',
+  'door': 'oven_door.png',
+  'glove': 'glove.png',
+  'icon_hand': 'icon_hand.png',
+  'icon_timer': 'icon_timer.png',
+  'icon_bread': 'icon_bread.png',
+};
 
 Paint _outline(double width) => Paint()
   ..color = _ink
@@ -39,13 +55,14 @@ Paint _outline(double width) => Paint()
   ..strokeWidth = width;
 
 void _text(Canvas c, String t, Offset at, double fontSize, Color color,
-    {bool center = false, bool bold = false, Color? outline}) {
+    {bool center = false, bool right = false, bool bold = false, Color? outline}) {
   TextPainter painter(TextStyle style) =>
       TextPainter(text: TextSpan(text: t, style: style), textDirection: TextDirection.ltr)
         ..layout();
   final weight = bold ? FontWeight.bold : FontWeight.normal;
   final fill = painter(TextStyle(fontSize: fontSize, color: color, fontWeight: weight));
-  final origin = at - Offset(center ? fill.width / 2 : 0, fill.height / 2);
+  final dx = right ? fill.width : (center ? fill.width / 2 : 0.0);
+  final origin = at - Offset(dx, fill.height / 2);
   if (outline != null) {
     painter(TextStyle(
       fontSize: fontSize,
@@ -66,6 +83,15 @@ Stream<double> withHeartbeat(Stream<double> source, void Function() onData) =>
       onData();
       return a;
     });
+
+void _dashedLine(Canvas c, Offset a, Offset b, Paint paint, {double dash = 16, double gap = 10}) {
+  final length = (b - a).distance;
+  if (length < 1) return;
+  final dir = (b - a) / length;
+  for (var d = 0.0; d < length; d += dash + gap) {
+    c.drawLine(a + dir * d, a + dir * min(d + dash, length), paint);
+  }
+}
 
 class _Popup {
   final String text;
@@ -97,6 +123,8 @@ class OvenDoorFlameGame extends FlameGame {
   final List<AngleRecord> _history = [];
   final List<_Popup> _popups = [];
   bool _resistanceOn = false;
+  final Map<String, ui.Image> _img = {};
+  late final ArmSide _side;
 
   OvenDoorFlameGame({
     this.rawAngleStream,
@@ -116,6 +144,15 @@ class OvenDoorFlameGame extends FlameGame {
   @override
   Future<void> onLoad() async {
     session = OvenSession(OvenParams.fromConfig(config, resistanceKg: resistanceKg));
+    _side = armSideFor(config.bodyPart);
+    final files = {..._assetFiles, 'food': 'food_${session.params.food.id}.png'};
+    for (final e in files.entries) {
+      try {
+        _img[e.key] = await images.load('oven_door/${e.value}');
+      } catch (_) {
+        // 에셋이 아직 없으면 도형으로 그린다
+      }
+    }
     _sub = rawAngleStream?.listen((a) {
       _raw = a;
       _p = config.normalizer.normalize(a);
@@ -219,6 +256,13 @@ class OvenDoorFlameGame extends FlameGame {
     super.onRemove();
   }
 
+  // ─── 렌더 (1인칭, 컨셉 이미지 docs/오븐게임_컨셉_이미지_20261005.png 구도) ───
+  //
+  // 오른팔: 경첩은 오른쪽(플레이어 쪽), 장갑이 문 끝을 잡고 오른쪽 앞으로 당겨 연다.
+  // 다 열리면 문은 오른쪽에 날개처럼 접히고, 바게트는 가운데로 들어가고 나온다.
+  // 왼팔(lShoulderRo)이면 문·장갑만 좌우로 뒤집는다(글자는 뒤집지 않는다).
+  // 에셋(assets/images/oven_door/*.png)이 있으면 쓰고, 없으면 도형으로 그린다.
+
   @override
   void render(Canvas canvas) {
     super.render(canvas);
@@ -229,25 +273,26 @@ class OvenDoorFlameGame extends FlameGame {
     canvas.scale(s);
 
     _drawBackground(canvas);
-    _drawShelf(canvas);
     _drawOvenBody(canvas);
+    _mirrored(canvas, () {
+      _drawGhostDoor(canvas);
+      _drawDoor(canvas);
+    });
     _drawFood(canvas);
-    _drawDoor(canvas);
-    _drawTopView(canvas);
-    _drawHoldBar(canvas);
+    _mirrored(canvas, () => _drawGlove(canvas));
     _drawHud(canvas);
     _drawGuide(canvas);
     for (final p in _popups) {
       final a = (1 - p.life / 1.4).clamp(0.0, 1.0);
-      _text(canvas, p.text, Offset(1180, 760 - 30 * p.life), 36, p.color.withValues(alpha: a),
+      _text(canvas, p.text, Offset(800, 230 - 30 * p.life), 40, p.color.withValues(alpha: a),
           center: true, bold: true, outline: Colors.white.withValues(alpha: a));
     }
     if (showElbowGuide) {
       final banner =
-          RRect.fromRectAndRadius(const Rect.fromLTWH(40, 96, 520, 46), const Radius.circular(23));
+          RRect.fromRectAndRadius(const Rect.fromLTWH(30, 120, 520, 46), const Radius.circular(23));
       canvas.drawRRect(banner, Paint()..color = Colors.white.withValues(alpha: 0.9));
       canvas.drawRRect(banner, _outline(4));
-      _text(canvas, '팔꿈치를 90°로 굽힌 채 유지해 주세요', const Offset(300, 119), 22, _ink,
+      _text(canvas, '팔꿈치를 90°로 굽힌 채 유지해 주세요', const Offset(290, 143), 22, _ink,
           center: true, bold: true);
     }
     if (userPaused) _drawOverlay(canvas, '일시정지', null);
@@ -257,173 +302,372 @@ class OvenDoorFlameGame extends FlameGame {
     canvas.restore();
   }
 
+  /// 왼팔이면 오븐 가운데(x = 800)를 기준으로 좌우를 뒤집어 그린다.
+  void _mirrored(Canvas c, void Function() draw) {
+    if (_side == ArmSide.right) {
+      draw();
+      return;
+    }
+    c.save();
+    c.translate(_designW, 0);
+    c.scale(-1, 1);
+    draw();
+    c.restore();
+  }
+
   void _drawBackground(Canvas c) {
     const rect = Rect.fromLTWH(0, 0, _designW, _designH);
+    final bg = _img['bg'];
+    if (bg != null) {
+      _drawImageRect(c, bg, rect);
+      return;
+    }
     c.drawRect(
         rect,
         Paint()
           ..shader = const LinearGradient(
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
-            colors: [_cream, _creamDeep],
+            colors: [Color(0xFF6D4C41), Color(0xFF3E2723)],
           ).createShader(rect));
-    c.drawRect(const Rect.fromLTWH(0, 820, _designW, 80), Paint()..color = _wood);
-    c.drawLine(const Offset(0, 820), const Offset(_designW, 820), _outline(6));
-  }
-
-  void _drawShelf(Canvas c) {
-    const plank = Rect.fromLTWH(1080, 620, 440, 20);
-    c.drawRect(plank, Paint()..color = _wood);
-    c.drawRect(plank, _outline(5));
-    _text(c, '완성한 음식', const Offset(1080, 670), 24, const Color(0xFF6D4C41));
-    for (var i = 0; i < session.shelf.length && i < 8; i++) {
-      _drawFoodShape(c, Offset(1110 + (i % 4) * 100.0, 588 - (i ~/ 4) * 120.0), 0.7, false);
+    // 나무 들보
+    for (final x in const [180.0, 800.0, 1420.0]) {
+      c.drawRect(Rect.fromLTWH(x - 30, 0, 60, 120), Paint()..color = const Color(0xFF4E342E));
+    }
+    // 매달린 등
+    for (final x in const [110.0, 1490.0]) {
+      c.drawLine(
+          Offset(x, 0),
+          Offset(x, 190),
+          Paint()
+            ..color = const Color(0xFF212121)
+            ..strokeWidth = 3);
+      c.drawCircle(Offset(x, 215), 34, Paint()..color = const Color(0xFFFFE082));
+      c.drawCircle(Offset(x, 215), 90, Paint()..color = const Color(0x33FFC107));
+    }
+    // 양쪽 아치 창문
+    for (final x in const [40.0, 1440.0]) {
+      final win = RRect.fromRectAndCorners(Rect.fromLTWH(x, 340, 120, 200),
+          topLeft: const Radius.circular(60), topRight: const Radius.circular(60));
+      c.drawRRect(win, Paint()..color = const Color(0xFF90CAF9));
+      c.drawRRect(win, _outline(6));
     }
   }
 
   void _drawOvenBody(Canvas c) {
-    c.drawRRect(
-        RRect.fromRectAndRadius(_ovenRect, const Radius.circular(20)), Paint()..color = _metal);
-    c.drawRRect(RRect.fromRectAndRadius(_ovenRect, const Radius.circular(20)), _outline(7));
-    // 오븐 속 (문이 열릴수록 밝아진다)
-    final inner = _ovenRect.deflate(40);
-    final glow = Color.lerp(const Color(0xFF3E2723), const Color(0xFFFFB300), doorOpen)!;
-    c.drawRect(inner, Paint()..color = glow);
-    c.drawRect(inner, _outline(5));
-    // 굽는 시간 / 꺼내기 남은 시간
-    final baking = session.phase == OvenPhase.baking;
-    final taking = session.phase == OvenPhase.takingOut;
-    final label = baking
-        ? '굽는 중 ${session.bakeRemaining.ceil()}초'
-        : (taking ? '꺼내세요 ${session.windowRemaining.ceil()}초' : '');
-    if (label.isNotEmpty) {
-      _text(c, label, Offset(_ovenRect.center.dx, _ovenRect.top - 40), 34,
-          taking && session.windowRemaining < 4 ? _warn : _ink,
-          center: true, bold: true);
+    // 오븐 속: 문이 열릴수록 밝아진다
+    final glow =
+        Color.lerp(const Color(0xFF3E2723), const Color(0xFFFFA726), 0.25 + 0.75 * doorOpen)!;
+    c.drawRect(_cavity, Paint()..color = glow);
+    // 안쪽 선반 레일
+    for (var i = 1; i <= 3; i++) {
+      final y = _cavity.top + _cavity.height * i / 4;
+      c.drawLine(
+          Offset(_cavity.left + 30, y),
+          Offset(_cavity.right - 30, y),
+          Paint()
+            ..color = const Color(0x66FFE0B2)
+            ..strokeWidth = 4);
     }
+    final body = _img['oven'];
+    if (body != null) {
+      _drawImageRect(c, body, _ovenRect);
+      return;
+    }
+    // 몸체: 오븐 속은 비우고 금속 틀만 칠한다
+    final frame = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addRRect(RRect.fromRectAndRadius(_ovenRect, const Radius.circular(24)))
+      ..addRect(_cavity);
+    c.drawPath(frame, Paint()..color = const Color(0xFF6D6A66));
+    c.drawRRect(RRect.fromRectAndRadius(_ovenRect, const Radius.circular(24)), _outline(7));
+    c.drawRect(_cavity, _outline(5));
+    // 위쪽 봉과 오른쪽 아래 다이얼
+    c.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(_ovenRect.left + 200, _ovenRect.top + 30, _ovenRect.width - 400, 26),
+            const Radius.circular(13)),
+        Paint()..color = const Color(0xFF8D8A86));
+    c.drawCircle(Offset(_ovenRect.right - 50, _ovenRect.bottom - 70), 26,
+        Paint()..color = const Color(0xFF424242));
+    c.drawCircle(Offset(_ovenRect.right - 50, _ovenRect.bottom - 140), 14,
+        Paint()..color = const Color(0xFFFF7043));
+  }
+
+  /// 문 네 꼭짓점 [끝 위, 경첩 위, 경첩 아래, 끝 아래]. 오른팔 기준(경첩 오른쪽).
+  /// 열릴수록 문 끝이 플레이어 쪽으로 다가오며 오른쪽으로 가고 커진다.
+  List<Offset> _doorQuad(double open) {
+    final theta = open * 85 * pi / 180;
+    final w = _cavity.width;
+    final hingeX = _cavity.right;
+    final freeX = hingeX - w * cos(theta) + w * 0.25 * sin(theta);
+    final grow = 1 + 0.35 * sin(theta);
+    final cy = _cavity.center.dy;
+    final halfH = _cavity.height / 2;
+    return [
+      Offset(freeX, cy - halfH * grow),
+      Offset(hingeX, _cavity.top),
+      Offset(hingeX, _cavity.bottom),
+      Offset(freeX, cy + halfH * grow),
+    ];
+  }
+
+  Path _quadPath(List<Offset> q) => Path()
+    ..moveTo(q[0].dx, q[0].dy)
+    ..lineTo(q[1].dx, q[1].dy)
+    ..lineTo(q[2].dx, q[2].dy)
+    ..lineTo(q[3].dx, q[3].dy)
+    ..close();
+
+  Offset _quadCenter(List<Offset> q) => Offset(
+      (q[0].dx + q[1].dx + q[2].dx + q[3].dx) / 4, (q[0].dy + q[1].dy + q[2].dy + q[3].dy) / 4);
+
+  void _drawDoor(Canvas c) {
+    final q = _doorQuad(doorOpen);
+    final img = _img['door'];
+    if (img != null) {
+      _drawImageQuad(c, img, q);
+    } else {
+      c.drawPath(_quadPath(q), Paint()..color = const Color(0xFF7A7672));
+      // 유리창: 문 안쪽으로 줄인 사각형
+      final center = _quadCenter(q);
+      final glass = [for (final p in q) Offset.lerp(p, center, 0.28)!];
+      c.drawPath(_quadPath(glass),
+          Paint()..color = Color.lerp(const Color(0xFF4E342E), const Color(0xFFFFB74D), 0.3)!);
+      c.drawPath(_quadPath(glass), _outline(4));
+    }
+    c.drawPath(_quadPath(q), _outline(7));
+    // 손잡이: 문 끝 가까이 세로 막대
+    final top = Offset.lerp(q[0], q[1], 0.07)!;
+    final bottom = Offset.lerp(q[3], q[2], 0.07)!;
+    final mid = Offset.lerp(top, bottom, 0.5)!;
+    c.drawLine(
+        Offset.lerp(mid, top, 0.35)!,
+        Offset.lerp(mid, bottom, 0.35)!,
+        Paint()
+          ..color = const Color(0xFFBDBDBD)
+          ..strokeWidth = 16
+          ..strokeCap = StrokeCap.round);
+  }
+
+  /// 요구 열림만큼 열린 점선 문 — "여기까지 열기".
+  void _drawGhostDoor(Canvas c) {
+    final phase = session.phase;
+    if (phase != OvenPhase.inserting && phase != OvenPhase.takingOut) return;
+    final q = _doorQuad(session.params.requiredOpen);
+    final paint = Paint()
+      ..color = _warn
+      ..strokeWidth = 6;
+    for (var i = 0; i < 4; i++) {
+      _dashedLine(c, q[i], q[(i + 1) % 4], paint);
+    }
+  }
+
+  /// 장갑: 문 손잡이를 잡고 같이 움직인다. 소매는 화면 아래 플레이어 쪽에서 들어온다.
+  void _drawGlove(Canvas c) {
+    final q = _doorQuad(doorOpen);
+    final grip =
+        Offset.lerp(Offset.lerp(q[0], q[3], 0.5)!, Offset.lerp(q[1], q[2], 0.5)!, 0.07)!;
+    c.drawLine(
+        grip + const Offset(30, 90),
+        const Offset(1560, 940),
+        Paint()
+          ..color = const Color(0xFF6B7F45)
+          ..strokeWidth = 130
+          ..strokeCap = StrokeCap.round);
+    final img = _img['glove'];
+    if (img != null) {
+      _drawImageRect(c, img, Rect.fromCenter(center: grip, width: 230, height: 230));
+      return;
+    }
+    final mitt = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: grip, width: 140, height: 190), const Radius.circular(48));
+    c.drawRRect(mitt, Paint()..color = const Color(0xFF4E4A46));
+    c.drawRRect(mitt, _outline(6));
+    for (var i = -1; i <= 1; i++) {
+      c.drawLine(
+          grip + Offset(-60, i * 40.0),
+          grip + Offset(60, i * 40.0),
+          Paint()
+            ..color = const Color(0x55FFFFFF)
+            ..strokeWidth = 3);
+    }
+    final cuff = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: grip + const Offset(0, 100), width: 150, height: 44),
+        const Radius.circular(14));
+    c.drawRRect(cuff, Paint()..color = const Color(0xFF8D5A3B));
+    c.drawRRect(cuff, _outline(5));
+  }
+
+  /// 바게트: 오븐 깊숙한 곳(가운데)과 화면 앞쪽 사이를 잇는 원근 띠로 그린다.
+  /// [visible]은 깊은 곳에서부터 앞쪽으로 얼마나 나와 있는지(0~1).
+  void _drawBaguette(Canvas c, double visible, {bool burnt = false, double dropY = 0}) {
+    if (visible <= 0.01) return;
+    final thick = 0.7 + 0.3 * (session.params.loafLength / 2.0);
+    final near = Offset.lerp(_foodFar, _foodNear, visible)! + Offset(0, dropY);
+    final farW = 34 * thick;
+    final nearW = (34 + 150 * visible) * thick;
+    final dir = near - _foodFar;
+    final len = dir.distance;
+    if (len < 1) return;
+    final n = Offset(-dir.dy / len, dir.dx / len);
+    final q = [
+      _foodFar + n * (farW / 2),
+      near + n * (nearW / 2),
+      near - n * (nearW / 2),
+      _foodFar - n * (farW / 2),
+    ];
+    final img = _img['food'];
+    if (img != null && !burnt) {
+      _drawImageQuad(c, img, q);
+    } else {
+      c.drawPath(_quadPath(q),
+          Paint()..color = burnt ? const Color(0xFF212121) : const Color(0xFFD99A4E));
+      if (!burnt) {
+        for (final t in const [0.3, 0.55, 0.8]) {
+          if (t > visible) break;
+          final a = Offset.lerp(q[0], q[1], t)!;
+          final b = Offset.lerp(q[3], q[2], t)!;
+          c.drawLine(
+              Offset.lerp(a, b, 0.25)!,
+              Offset.lerp(a, b, 0.75)!,
+              Paint()
+                ..color = const Color(0xFFF3D19C)
+                ..strokeWidth = 6
+                ..strokeCap = StrokeCap.round);
+        }
+      }
+    }
+    c.drawPath(_quadPath(q), _outline(5));
+    c.drawCircle(near, nearW / 2,
+        Paint()..color = burnt ? const Color(0xFF212121) : const Color(0xFFC8843C));
+    c.drawCircle(near, nearW / 2, _outline(5));
   }
 
   void _drawFood(Canvas c) {
-    final inner = _ovenRect.deflate(40);
-    final phase = session.phase;
-    if (phase == OvenPhase.inserting) {
-      // 트레이가 진행도만큼 안으로 들어간다
-      final x = inner.right - (inner.width - 60) * session.holdProgress;
-      _drawFoodShape(c, Offset(x, inner.center.dy), 1.0, false);
-    } else if (phase == OvenPhase.closing || phase == OvenPhase.baking) {
-      _drawFoodShape(c, inner.center, 1.0, false);
-    } else if (phase == OvenPhase.takingOut) {
-      final x = inner.center.dx + (inner.width * 0.5 + 60) * session.holdProgress;
-      _drawFoodShape(c, Offset(x, inner.center.dy), 1.0, true);
-    } else if (phase == OvenPhase.result) {
-      final outcome = session.lastOutcome;
-      if (outcome == FoodOutcome.dropped) {
+    final p = session.holdProgress;
+    switch (session.phase) {
+      case OvenPhase.inserting:
+        // 앞쪽에서 가운데 깊숙이 밀려 들어간다
+        _drawBaguette(c, 1 - p);
+      case OvenPhase.closing || OvenPhase.baking:
+        _drawBaguette(c, 0.12);
+      case OvenPhase.takingOut:
+        // 버티는 동안 가운데에서 앞으로 길게 뻗어 나온다
+        _drawBaguette(c, 0.12 + 0.88 * p);
+      case OvenPhase.result:
         final t = (session.phaseTime / OvenRules.resultTime).clamp(0.0, 1.0);
-        _drawFoodShape(c, Offset(inner.right + 80 + 120 * t, 780), 1.0, false);
-      } else if (outcome == FoodOutcome.burnt) {
-        _drawFoodShape(c, inner.center, 1.0, false, burnt: true);
-      }
+        switch (session.lastOutcome) {
+          case FoodOutcome.done:
+            _drawBaguette(c, 1.0);
+            _drawSteam(c, _foodNear + const Offset(0, -150));
+          case FoodOutcome.dropped:
+            _drawBaguette(c, 0.6, dropY: 260 * t);
+          case FoodOutcome.burnt:
+            _drawBaguette(c, 0.4, burnt: true);
+            _drawSteam(c, _foodFar, color: const Color(0x99616161));
+          case null:
+            break;
+        }
+      case OvenPhase.finished:
+        break;
     }
   }
 
-  void _drawFoodShape(Canvas c, Offset at, double scale, bool hot, {bool burnt = false}) {
-    final size = 90.0 * scale * (0.6 + 0.5 * session.params.requiredOpen);
-    final color = burnt ? const Color(0xFF212121) : const Color(0xFFD7A15C);
-    final rect = Rect.fromCenter(center: at, width: size, height: size * 0.7);
-    c.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(size * 0.2)), Paint()..color = color);
-    c.drawRRect(RRect.fromRectAndRadius(rect, Radius.circular(size * 0.2)), _outline(5));
-    if (hot && !burnt) {
-      for (var i = 0; i < 3; i++) {
-        final x = at.dx - size * 0.25 + i * size * 0.25;
-        c.drawLine(
-            Offset(x, rect.top - 10),
-            Offset(x + 8, rect.top - 36),
-            Paint()
-              ..color = Colors.white70
-              ..strokeWidth = 4
-              ..strokeCap = StrokeCap.round);
-      }
+  void _drawSteam(Canvas c, Offset at, {Color color = const Color(0xAAFFFFFF)}) {
+    for (var i = -1; i <= 1; i++) {
+      final x = at.dx + i * 40;
+      c.drawLine(
+          Offset(x, at.dy),
+          Offset(x + 14, at.dy - 70),
+          Paint()
+            ..color = color
+            ..strokeWidth = 7
+            ..strokeCap = StrokeCap.round);
     }
   }
 
-  /// 문: 왼쪽 경첩에서 오른쪽으로 열린다. 열릴수록 앞쪽(아래)으로 기운다.
-  void _drawDoor(Canvas c) {
-    final angle = doorOpen * pi / 2.2; // 0 = 닫힘, 최대 약 82°
-    c.save();
-    c.translate(_hinge.dx, _hinge.dy);
-    c.rotate(angle * 0.45); // 정면 기준 기울기
-    final door = Rect.fromLTWH(0, -_doorLen / 2, _doorLen * (1 - 0.35 * doorOpen), _doorLen);
-    c.drawRRect(RRect.fromRectAndRadius(door, const Radius.circular(16)),
-        Paint()..color = const Color(0xFFCFD8DC));
-    c.drawRRect(RRect.fromRectAndRadius(door, const Radius.circular(16)), _outline(7));
-    // 유리창
-    final glass = door.deflate(50);
-    if (glass.width > 20) {
-      c.drawRRect(RRect.fromRectAndRadius(glass, const Radius.circular(10)),
-          Paint()..color = const Color(0x553E2723));
-      c.drawRRect(RRect.fromRectAndRadius(glass, const Radius.circular(10)), _outline(4));
-    }
-    // 손잡이
+  // ─── HUD: 컨셉 이미지처럼 상단 세 칸 ───
+
+  void _hudPanel(Canvas c, Rect r) {
+    final rr = RRect.fromRectAndRadius(r, const Radius.circular(18));
+    c.drawRRect(rr, Paint()..color = const Color(0xE62B1D14));
     c.drawRRect(
-        RRect.fromRectAndRadius(
-            Rect.fromLTWH(door.right - 26, -40, 16, 80), const Radius.circular(8)),
-        Paint()..color = _metal);
-    c.restore();
+        rr,
+        Paint()
+          ..color = const Color(0xFFD4A24C)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3);
   }
 
-  /// 위에서 본 평면도 — 문이 얼마나 열렸고 얼마나 더 열어야 하는지 보여 준다.
-  void _drawTopView(Canvas c) {
-    const center = Offset(230, 300);
-    const r = 130.0;
-    c.drawArc(Rect.fromCircle(center: center, radius: r), 0, pi / 2, true,
-        Paint()..color = Colors.white.withValues(alpha: 0.6));
-    c.drawArc(Rect.fromCircle(center: center, radius: r), 0, pi / 2, true, _outline(4));
-    // 요구 열림 표시
-    final needAngle = session.params.requiredOpen * pi / 2;
-    c.drawLine(
-        center,
-        center + Offset(cos(needAngle), sin(needAngle)) * r,
-        Paint()
-          ..color = _warn
-          ..strokeWidth = 6);
-    _text(c, '여기까지', center + Offset(cos(needAngle), sin(needAngle)) * (r + 50), 22, _warn,
-        center: true, bold: true);
-    // 현재 문
-    final now = doorOpen * pi / 2;
-    c.drawLine(
-        center,
-        center + Offset(cos(now), sin(now)) * r,
-        Paint()
-          ..color = _ink
-          ..strokeWidth = 12
-          ..strokeCap = StrokeCap.round);
-    _text(c, '위에서 본 문', const Offset(230, 190), 24, _ink, center: true);
-  }
-
-  void _drawHoldBar(Canvas c) {
-    final phase = session.phase;
-    if (phase != OvenPhase.inserting && phase != OvenPhase.takingOut) return;
-    const bar = Rect.fromLTWH(980, 200, 44, 420);
-    c.drawRRect(RRect.fromRectAndRadius(bar, const Radius.circular(22)),
-        Paint()..color = Colors.white);
-    final h = bar.height * session.holdProgress;
-    if (h > 0) {
+  void _hudBar(Canvas c, Rect r, double value, Color color) {
+    final bg = RRect.fromRectAndRadius(r, Radius.circular(r.height / 2));
+    c.drawRRect(bg, Paint()..color = const Color(0xFF4E3B2E));
+    final w = r.width * value.clamp(0.0, 1.0);
+    if (w > 0) {
       c.drawRRect(
-          RRect.fromRectAndRadius(Rect.fromLTRB(bar.left, bar.bottom - h, bar.right, bar.bottom),
-              const Radius.circular(22)),
-          Paint()..color = _good);
+          RRect.fromRectAndRadius(
+              Rect.fromLTWH(r.left, r.top, w, r.height), Radius.circular(r.height / 2)),
+          Paint()..color = color);
     }
-    c.drawRRect(RRect.fromRectAndRadius(bar, const Radius.circular(22)), _outline(5));
-    _text(c, '버티기', const Offset(1002, 170), 24, _ink, center: true);
+  }
+
+  void _hudIcon(Canvas c, String key, String fallback, Offset at) {
+    final img = _img[key];
+    if (img != null) {
+      _drawImageRect(c, img, Rect.fromCenter(center: at, width: 52, height: 52));
+    } else {
+      _text(c, fallback, at, 34, Colors.white, center: true);
+    }
+  }
+
+  String _clock(double seconds) {
+    final s = seconds.ceil().clamp(0, 5999);
+    return '${(s ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}';
   }
 
   void _drawHud(Canvas c) {
+    // 왼쪽: 버티기
+    _hudPanel(c, const Rect.fromLTWH(30, 20, 430, 84));
+    _hudIcon(c, 'icon_hand', '✋', const Offset(72, 62));
+    _text(c, '버티기', const Offset(110, 44), 24, Colors.white, bold: true);
+    final holding =
+        session.phase == OvenPhase.inserting || session.phase == OvenPhase.takingOut;
+    _hudBar(c, const Rect.fromLTWH(110, 66, 330, 22), holding ? session.holdProgress : 0,
+        const Color(0xFF66BB6A));
+
+    // 가운데: 시간 (굽는 중 = 남은 굽기, 꺼낼 때 = 남은 여유, 그 밖 = 경과)
+    _hudPanel(c, const Rect.fromLTWH(640, 20, 320, 84));
+    _hudIcon(c, 'icon_timer', '⏱', const Offset(690, 62));
+    final double seconds;
+    var color = Colors.white;
+    switch (session.phase) {
+      case OvenPhase.baking:
+        seconds = session.bakeRemaining;
+      case OvenPhase.takingOut:
+        seconds = session.windowRemaining;
+        if (seconds < 4) color = const Color(0xFFFF7043);
+      default:
+        seconds = session.elapsed;
+    }
+    _text(c, _clock(seconds), const Offset(830, 62), 46, color, center: true, bold: true);
+
+    // 오른쪽: 누적 빵 길이
+    _hudPanel(c, const Rect.fromLTWH(1140, 20, 430, 84));
+    _hudIcon(c, 'icon_bread', '🥖', const Offset(1182, 62));
+    _text(c, '${session.breadLength.toStringAsFixed(1)} m', const Offset(1550, 44), 26,
+        Colors.white,
+        bold: true, right: true);
+    _hudBar(c, const Rect.fromLTWH(1220, 66, 330, 22),
+        session.breadGoal > 0 ? session.breadLength / session.breadGoal : 0,
+        const Color(0xFFFFB300));
     _text(c, '${session.params.food.label} ${session.foodsDone}/${session.params.foodGoal}',
-        const Offset(40, 56), 44, _ink,
-        bold: true);
+        const Offset(1570, 128), 24, Colors.white,
+        bold: true, right: true, outline: _ink);
     if (session.params.resistanceKg > 0) {
-      _text(c, '저항 ${session.params.resistanceKg.toStringAsFixed(0)}kg', const Offset(1400, 56),
-          30, _ink);
+      _text(c, '저항 ${session.params.resistanceKg.toStringAsFixed(0)}kg', const Offset(1570, 162),
+          22, Colors.white,
+          right: true, outline: _ink);
     }
   }
 
@@ -431,7 +675,7 @@ class OvenDoorFlameGame extends FlameGame {
     final String text;
     switch (session.phase) {
       case OvenPhase.inserting:
-        text = session.holdProgress > 0 ? '그대로 잡고 계세요' : '문을 활짝 열어 주세요';
+        text = session.holdProgress > 0 ? '그대로 잡고 계세요' : '점선까지 문을 열어 주세요';
       case OvenPhase.closing:
         text = '문을 닫아 주세요';
       case OvenPhase.baking:
@@ -442,19 +686,39 @@ class OvenDoorFlameGame extends FlameGame {
         text = '';
     }
     if (text.isEmpty) return;
-    _text(c, text, const Offset(800, 862), 34, Colors.white,
+    _text(c, text, const Offset(800, 872), 34, Colors.white,
         center: true, bold: true, outline: _ink);
   }
 
   void _drawOverlay(Canvas c, String big, String? small) {
     c.drawRect(const Rect.fromLTWH(0, 0, _designW, _designH),
-        Paint()..color = _ink.withValues(alpha: 0.35));
+        Paint()..color = _ink.withValues(alpha: 0.45));
     _text(c, big, const Offset(800, 400), 140, const Color(0xFFFFB300),
         center: true, bold: true, outline: _ink);
     if (small != null) {
       _text(c, small, const Offset(800, 540), 36, Colors.white,
           center: true, bold: true, outline: _ink);
     }
+  }
+
+  void _drawImageRect(Canvas c, ui.Image img, Rect dst) {
+    c.drawImageRect(
+        img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), dst, Paint());
+  }
+
+  /// 이미지를 네 꼭짓점 [왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래]에 맞춰 늘려 그린다.
+  void _drawImageQuad(Canvas c, ui.Image img, List<Offset> q) {
+    final w = img.width.toDouble();
+    final h = img.height.toDouble();
+    final t = [Offset.zero, Offset(w, 0), Offset(w, h), Offset(0, h)];
+    final vertices = ui.Vertices(ui.VertexMode.triangles, [q[0], q[1], q[2], q[0], q[2], q[3]],
+        textureCoordinates: [t[0], t[1], t[2], t[0], t[2], t[3]]);
+    c.drawVertices(
+        vertices,
+        BlendMode.srcOver,
+        Paint()
+          ..shader =
+              ui.ImageShader(img, TileMode.clamp, TileMode.clamp, _identity));
   }
 }
 

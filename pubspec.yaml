@@ -164,6 +164,8 @@ flutter:
     - assets/maps/
     # Tug of War Game sprites (player + chimpanzee, effort frames 1~4)
     - assets/tugofwar/
+    # Oven Door Game sprites (없으면 Canvas 도형으로 대체, ASSET_SPEC.md 참고)
+    - assets/images/oven_door/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images
