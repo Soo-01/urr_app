@@ -33,8 +33,7 @@ List<String> _hold(OvenSession s, double door, double seconds) {
 OvenSession _atTakeOut({OvenParams params = _params}) {
   final s = OvenSession(params);
   _hold(s, 0.9, params.holdTime + 0.2); // 열고 유지 → 넣기 완료
-  _hold(s, 0.0, 0.1); // 문 닫기 → 굽기 시작
-  _hold(s, 0.0, OvenRules.bakeTime + 0.1); // 굽는 동안 대기 → 벨
+  _hold(s, 0.0, OvenRules.doorCloseTime + OvenRules.bakeTime + 0.1); // 자동으로 닫히고 굽기 → 벨
   return s;
 }
 
@@ -188,20 +187,18 @@ void main() {
   });
 
   group('OvenSession 굽기와 꺼내기', () {
-    test('문을 닫아야 굽기가 시작된다', () {
+    test('넣고 나면 팔과 상관없이 문이 저절로 닫히고 굽기가 시작된다', () {
       final s = OvenSession(_params);
       _hold(s, 0.9, 2.1);
-      _hold(s, 0.9, 1.0); // 연 채로 있으면 굽기가 시작되지 않는다
       expect(s.phase, OvenPhase.closing);
-      _hold(s, 0.0, 0.1);
+      _hold(s, 0.9, OvenRules.doorCloseTime + 0.05); // 팔은 계속 바깥으로 돌린 채
       expect(s.phase, OvenPhase.baking);
     });
 
     test('굽는 시간이 지나면 벨이 울린다', () {
       final s = OvenSession(_params);
       _hold(s, 0.9, 2.1);
-      _hold(s, 0.0, 0.1);
-      expect(_hold(s, 0.0, OvenRules.bakeTime + 0.1), contains('bell'));
+      expect(_hold(s, 0.0, OvenRules.doorCloseTime + OvenRules.bakeTime + 0.1), contains('bell'));
       expect(s.phase, OvenPhase.takingOut);
     });
 
@@ -225,9 +222,8 @@ void main() {
     test('벨이 울릴 때 이미 열려 있으면 그 프레임부터 유지가 시작된다', () {
       final s = OvenSession(_params);
       _hold(s, 0.9, 2.1);
-      _hold(s, 0.0, 0.1);
-      _hold(s, 0.0, OvenRules.bakeTime - 0.5);
-      _hold(s, 0.9, 0.6); // 벨이 울리는 순간 이미 문이 열려 있다
+      _hold(s, 0.0, OvenRules.doorCloseTime + OvenRules.bakeTime - 0.5);
+      _hold(s, 0.9, 0.6); // 벨이 울리는 순간 이미 팔을 바깥으로 돌리고 있다
       expect(s.phase, OvenPhase.takingOut);
       expect(s.holdProgress, greaterThan(0));
     });
@@ -298,12 +294,12 @@ void main() {
       expect(OvenParams.fromConfig(elbow, resistanceKg: 2).resistanceKg, 0);
     });
 
-    test('문을 닫지 못해도 자동 닫힘 시간이 지나면 굽기로 넘어간다', () {
+    test('문이 저절로 닫히는 동안에는 팔을 움직여도 아무 일도 없다', () {
       final s = OvenSession(_params);
       _hold(s, 0.9, 2.1); // 넣기 완료
-      final events = _hold(s, 0.9, OvenRules.autoCloseTime + 0.1); // 계속 연 채로
-      expect(events, contains('auto_close'));
-      expect(s.phase, OvenPhase.baking);
+      final events = _hold(s, 0.0, OvenRules.doorCloseTime * 0.5);
+      expect(events, isNot(contains('drop')));
+      expect(s.phase, OvenPhase.closing);
     });
 
     test('저항은 넣기·꺼내기 중에만 걸고, 일시정지면 끈다', () {
@@ -335,7 +331,7 @@ void main() {
       _hold(s, 0.9, 2.1);
       _hold(s, 0.0, 0.1);
       final events = s
-          .update(OvenRules.bakeTime + _params.takeOutWindow + 1, 0.0)
+          .update(OvenRules.doorCloseTime + OvenRules.bakeTime + _params.takeOutWindow + 1, 0.0)
           .map((e) => e.name)
           .toList();
       expect(events, containsAllInOrder(['bell', 'burnt']));

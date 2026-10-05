@@ -42,9 +42,6 @@ ArmSide armSideFor(String bodyPart) => bodyPart.startsWith('l') ? ArmSide.left :
 class OvenRules {
   OvenRules._();
 
-  /// 이 값보다 적게 열려 있으면 문이 닫힌 것으로 본다 (굽기 시작 조건).
-  static const double closedBelow = 0.15;
-
   /// 반복 횟수를 셀 때 쓰는 열림/닫힘 히스테리시스.
   static const double openAt = 0.18;
   static const double closeAt = 0.12;
@@ -53,8 +50,8 @@ class OvenRules {
   static const double graceTime = 0.3;
 
   static const double bakeTime = 8.0; // 굽는 시간(휴식)
-  /// 넣은 뒤 문을 닫지 못해도 이 시간이 지나면 굽기로 넘어간다(경직·센서 드리프트 대비).
-  static const double autoCloseTime = 5.0;
+  /// 넣기를 마치면 팔과 상관없이 문이 이 시간 동안 저절로 닫히고 굽기가 시작된다.
+  static const double doorCloseTime = 0.8;
   static const double resultTime = 2.0; // 결과 연출
   static const double maxSessionSeconds = 480; // 8분
 
@@ -214,23 +211,15 @@ class OvenSession {
           _enter(OvenPhase.closing);
         });
       case OvenPhase.closing:
-        if (_door < OvenRules.closedBelow) {
+        // 문은 저절로 닫힌다. 큰 dt로 넘긴 시간은 굽기로 이월해 같은 프레임에 이어 간다.
+        if (_phaseTime >= OvenRules.doorCloseTime) {
+          final overshoot = _phaseTime - OvenRules.doorCloseTime;
           _enter(OvenPhase.baking);
-        } else if (_phaseTime >= OvenRules.autoCloseTime) {
-          events.add(const OvenEvent('auto_close'));
-          _enter(OvenPhase.baking);
+          _phaseTime = overshoot;
+          _bake(events);
         }
       case OvenPhase.baking:
-        if (_phaseTime >= OvenRules.bakeTime) {
-          // 큰 dt로 굽는 시간을 한참 넘겨 들어올 수 있다. 넘긴 만큼을 꺼내기
-          // 단계의 경과 시간으로 넘겨야 같은 프레임에 탐 판정까지 난다.
-          final overshoot = _phaseTime - OvenRules.bakeTime;
-          events.add(const OvenEvent('bell'));
-          _enter(OvenPhase.takingOut);
-          _phaseTime = overshoot;
-          // 벨이 울린 프레임에도 이미 열려 있으면 바로 유지를 시작한다.
-          _takeOut(0, events);
-        }
+        _bake(events);
       case OvenPhase.takingOut:
         _takeOut(dt, events);
       case OvenPhase.result:
@@ -243,6 +232,18 @@ class OvenSession {
       _enter(OvenPhase.finished);
     }
     return events;
+  }
+
+  void _bake(List<OvenEvent> events) {
+    if (_phaseTime < OvenRules.bakeTime) return;
+    // 큰 dt로 굽는 시간을 한참 넘겨 들어올 수 있다. 넘긴 만큼을 꺼내기
+    // 단계의 경과 시간으로 넘겨야 같은 프레임에 탐 판정까지 난다.
+    final overshoot = _phaseTime - OvenRules.bakeTime;
+    events.add(const OvenEvent('bell'));
+    _enter(OvenPhase.takingOut);
+    _phaseTime = overshoot;
+    // 벨이 울린 프레임에도 이미 열려 있으면 바로 유지를 시작한다.
+    _takeOut(0, events);
   }
 
   void _enter(OvenPhase phase) {
