@@ -25,6 +25,7 @@
 | `oven_door.png` | 684×494 | 문 판 정면 (레일을 따라 위로 미끄러짐) | **경첩 없는 평평한 판**, 가운데 유리창, **아래 가장자리에 가로 손잡이**. 변형 없이 그대로 위로 옮겨 그린다. 레일과 바퀴는 코드가 그림 |
 | `glove.png` | 512×512 | 문 아래 손잡이를 잡은 손 | **오른손** 오븐 장갑을 **손등 쪽**에서 본 모습, 손가락 위로, 손잡이를 아래에서 받쳐 드는 자세. 손목에서 자름(소매는 코드가 그림). 왼팔이면 코드가 좌우 반전 |
 | `food_baguette.png` | 1024×256 | 오븐 뒤쪽 벽 → 화면 앞 가운데까지 정면으로 뻗은 빵 | **다 구운** 바게트, 옆모습, 가로로 꽉 차게. **왼쪽 끝 = 오븐 안쪽, 오른쪽 끝 = 플레이어 쪽** |
+| `tray.png` | 1024×384 | 바게트 아래 철판 (오븐 안쪽 → 화면 앞) | **위에서 내려다본** 직사각형 오븐 트레이, 가로로 꽉 차게. **왼쪽 끝 = 오븐 안쪽, 오른쪽 끝 = 플레이어 쪽**. 앞쪽 턱은 코드가 그린다 |
 | `icon_hand.png` | 128×128 | 왼쪽 HUD | 손바닥 |
 | `icon_timer.png` | 128×128 | 가운데 HUD | 스톱워치 |
 | `icon_bread.png` | 128×128 | 오른쪽 HUD | 바게트 |
@@ -67,6 +68,7 @@ isolated on a solid pure green background (#00FF00), even lighting, no shadows o
 | food_baguette | `a long golden-brown crusty baguette with diagonal score marks, lightly dusted with flour, side view lying perfectly horizontal, fills the frame from left to right` |
 | food_baguette_raw | `the same baguette shape as unbaked pale dough with diagonal score marks, soft matte surface, side view lying perfectly horizontal, fills the frame from left to right` |
 | food_baguette_burnt | `the same baguette shape but burnt black, charred crust with a few cracks, thin smoke, side view lying perfectly horizontal, fills the frame from left to right` |
+| tray | `top-down view of a rectangular dark steel baking sheet tray with a slightly raised rim, a few scratches and baked-on spots, long side horizontal, fills the frame` |
 | 아이콘 3종 | `simple flat game HUD icon of [an open palm / a stopwatch / a baguette], white fill, thick dark outline, centered, no background detail` |
 
 ## 4. 만드는 순서와 요령

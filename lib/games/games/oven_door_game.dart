@@ -45,6 +45,7 @@ const _assetFiles = {
   'bg': 'bg_bakery.png',
   'oven': 'oven_body.png',
   'inside': 'oven_inside.png',
+  'tray': 'tray.png',
   'door': 'oven_door.png',
   'glove': 'glove.png',
   'icon_hand': 'icon_hand.png',
@@ -692,6 +693,7 @@ class OvenDoorFlameGame extends FlameGame {
       near - n * (nearW / 2),
       _foodFar - n * (farW / 2),
     ];
+    _drawTray(c, near, n, farW * 1.9, nearW * 1.55);
 
     final bool usedImage;
     if (burnt) {
@@ -717,6 +719,41 @@ class OvenDoorFlameGame extends FlameGame {
         : Color.lerp(const Color(0xFFDCC8A4), const Color(0xFFC8843C), baked.clamp(0.0, 1.0))!;
     c.drawCircle(near, nearW / 2, Paint()..color = cap);
     c.drawCircle(near, nearW / 2, _outline(5));
+  }
+
+  /// 반죽·빵을 올린 오븐 트레이(철판). 바게트와 같은 선을 따라 원근으로 드나든다.
+  void _drawTray(Canvas c, Offset near, Offset n, double farW, double nearW) {
+    final q = [
+      _foodFar + n * (farW / 2),
+      near + n * (nearW / 2),
+      near - n * (nearW / 2),
+      _foodFar - n * (farW / 2),
+    ];
+    final img = _img['tray'];
+    if (img != null) {
+      _drawImageQuad(c, img, q);
+      return;
+    }
+    c.drawPath(_quadPath(q), Paint()..color = const Color(0xFF8A8784));
+    // 안쪽 바닥: 테두리를 남기고 한 단계 어둡게
+    final inner = [
+      Offset.lerp(q[0], q[3], 0.1)!,
+      Offset.lerp(q[1], q[2], 0.06)!,
+      Offset.lerp(q[2], q[1], 0.06)!,
+      Offset.lerp(q[3], q[0], 0.1)!,
+    ];
+    c.drawPath(_quadPath(inner), Paint()..color = const Color(0xFF6D6A66));
+    c.drawPath(_quadPath(q), _outline(4));
+    // 앞쪽 턱: 플레이어 쪽 끝의 두께
+    final lip = nearW * 0.06;
+    final lipPath = Path()
+      ..moveTo(q[1].dx, q[1].dy)
+      ..lineTo(q[2].dx, q[2].dy)
+      ..lineTo(q[2].dx, q[2].dy + lip)
+      ..lineTo(q[1].dx, q[1].dy + lip)
+      ..close();
+    c.drawPath(lipPath, Paint()..color = const Color(0xFF5D5A57));
+    c.drawPath(lipPath, _outline(4));
   }
 
   /// 빵 한 겹. 그림이 있으면 그림을, 없으면 색 도형과 칼집을 [opacity]만큼 그린다.
@@ -911,12 +948,28 @@ class OvenDoorFlameGame extends FlameGame {
   }
 
   /// 이미지를 네 꼭짓점 [왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래]에 맞춰 늘려 그린다.
-  void _drawImageQuad(Canvas c, ui.Image img, List<Offset> q, {double opacity = 1}) {
+  /// 왼쪽→오른쪽(q0→q1) 방향으로 띠 [strips]개로 나눠 붙여, 사각형이 사다리꼴일 때
+  /// 삼각형 두 개로만 붙이면 생기는 대각선 꺾임을 없앤다.
+  void _drawImageQuad(Canvas c, ui.Image img, List<Offset> q,
+      {double opacity = 1, int strips = 12}) {
     final w = img.width.toDouble();
     final h = img.height.toDouble();
-    final t = [Offset.zero, Offset(w, 0), Offset(w, h), Offset(0, h)];
-    final vertices = ui.Vertices(ui.VertexMode.triangles, [q[0], q[1], q[2], q[0], q[2], q[3]],
-        textureCoordinates: [t[0], t[1], t[2], t[0], t[2], t[3]]);
+    final positions = <Offset>[];
+    final uv = <Offset>[];
+    for (var i = 0; i < strips; i++) {
+      final a = i / strips;
+      final b = (i + 1) / strips;
+      final top0 = Offset.lerp(q[0], q[1], a)!;
+      final top1 = Offset.lerp(q[0], q[1], b)!;
+      final bot0 = Offset.lerp(q[3], q[2], a)!;
+      final bot1 = Offset.lerp(q[3], q[2], b)!;
+      positions.addAll([top0, top1, bot1, top0, bot1, bot0]);
+      uv.addAll([
+        Offset(w * a, 0), Offset(w * b, 0), Offset(w * b, h),
+        Offset(w * a, 0), Offset(w * b, h), Offset(w * a, h),
+      ]);
+    }
+    final vertices = ui.Vertices(ui.VertexMode.triangles, positions, textureCoordinates: uv);
     c.drawVertices(
         vertices,
         BlendMode.srcOver,
