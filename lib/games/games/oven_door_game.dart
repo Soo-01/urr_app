@@ -549,8 +549,13 @@ class OvenDoorFlameGame extends FlameGame {
   /// 다 열면 문 아래 끝이 입구 위쪽까지 올라가 오븐 속 전체가 보인다.
   Rect _doorRect(double open) => _cavity.inflate(12).shift(Offset(0, -open * _cavity.height));
 
-  /// 문 아래쪽 가로 손잡이의 높이.
-  double _handleY(Rect door) => door.bottom - door.height * 0.08;
+  /// 손잡이: 문의 가쪽(오른팔이면 오른쪽) 가장자리 아래쪽에 세로로 달린 막대.
+  /// 문 아래 가운데를 비워 두어 빵이 가운데로 드나드는 길과 겹치지 않는다.
+  /// 왼팔이면 문 전체가 좌우 반전되므로 왼쪽 가장자리가 된다.
+  (Offset, Offset) _handle(Rect door) => (
+        Offset(door.right - door.width * 0.07, door.bottom - door.height * 0.48),
+        Offset(door.right - door.width * 0.07, door.bottom - door.height * 0.12),
+      );
 
   /// 문이 미끄러져 올라가는 레일: 오븐 입구 양옆, 오븐 아래에서 화면 위까지.
   void _drawRails(Canvas c) {
@@ -613,14 +618,18 @@ class OvenDoorFlameGame extends FlameGame {
       c.drawCircle(p, 11, _outline(3));
     }
     if (img != null) return; // 문 그림에 손잡이가 들어 있다
-    final y = _handleY(d);
+    final (top, bottom) = _handle(d);
     c.drawLine(
-        Offset(d.left + d.width * 0.15, y),
-        Offset(d.right - d.width * 0.15, y),
+        top,
+        bottom,
         Paint()
           ..color = const Color(0xFFBDBDBD)
-          ..strokeWidth = 16
+          ..strokeWidth = 18
           ..strokeCap = StrokeCap.round);
+    for (final p in [top, bottom]) {
+      c.drawCircle(p, 10, Paint()..color = const Color(0xFF9E9E9E));
+      c.drawCircle(p, 10, _outline(3));
+    }
   }
 
   /// 요구 열림 높이까지 올린 문의 점선 테두리 — "여기까지 올리기".
@@ -637,11 +646,12 @@ class OvenDoorFlameGame extends FlameGame {
     }
   }
 
-  /// 장갑: 문 아래 손잡이를 받쳐 들고 같이 올라간다. 소매는 화면 아래 플레이어 쪽에서 들어온다.
+  /// 장갑: 문 가쪽의 세로 손잡이를 쥐고 같이 올라간다. 소매는 화면 아래 플레이어 쪽에서 들어온다.
   void _drawGlove(Canvas c) {
     final d = _doorRect(_shownDoor);
-    // 손잡이를 아래에서 받쳐 든다 (오른팔이면 오른쪽)
-    final grip = Offset(d.left + d.width * 0.8, _handleY(d) + 22);
+    // 세로 손잡이의 아래쪽을 쥔다 (오른팔이면 오른쪽)
+    final (top, bottom) = _handle(d);
+    final grip = Offset.lerp(top, bottom, 0.65)!;
     c.drawLine(
         grip + const Offset(30, 90),
         const Offset(1560, 940),
