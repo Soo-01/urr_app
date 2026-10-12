@@ -125,8 +125,6 @@ class OvenDoorFlameGame extends FlameGame {
   bool _resistanceOn = false;
   final Map<String, ui.Image> _img = {};
   late final ArmSide _side;
-  double _closeFrom = 0; // 문이 저절로 닫히기 시작할 때의 열림
-  OvenPhase? _prevPhase;
 
   OvenDoorFlameGame({
     this.rawAngleStream,
@@ -198,12 +196,6 @@ class OvenDoorFlameGame extends FlameGame {
     for (final e in events) {
       _onEvent(e);
     }
-    if (session.phase != _prevPhase) {
-      if (session.phase == OvenPhase.closing || session.phase == OvenPhase.result) {
-        _closeFrom = doorOpen;
-      }
-      _prevPhase = session.phase;
-    }
     _record(dt, events);
     _syncResistance();
     if (session.isFinished) endGame();
@@ -221,6 +213,8 @@ class OvenDoorFlameGame extends FlameGame {
         _popups.add(_Popup('앗, 떨어졌어요', _warn));
       case 'burnt':
         _popups.add(_Popup('탔어요', _warn));
+      case 'auto_close':
+        _popups.add(_Popup('문을 대신 닫았어요', _good));
     }
   }
 
@@ -312,18 +306,15 @@ class OvenDoorFlameGame extends FlameGame {
     canvas.restore();
   }
 
-  /// 화면에 보이는 문 열림. 넣기·꺼내기 중에만 팔을 따라가고, 그 밖에는 닫혀 있거나
-  /// 저절로 내려와 닫히는 중이다.
+  /// 화면에 보이는 문 열림. 문은 팔을 따라가고, 굽는 동안에는 닫혀 있다
+  /// (정해진 시간 안에 못 닫아 저절로 닫힌 경우 포함).
   double get _shownDoor {
     if (!_started) return 0;
     switch (session.phase) {
-      case OvenPhase.inserting || OvenPhase.takingOut:
-        return doorOpen;
-      case OvenPhase.closing || OvenPhase.result:
-        final t = (session.phaseTime / OvenRules.doorCloseTime).clamp(0.0, 1.0);
-        return _closeFrom * (1 - Curves.easeIn.transform(t));
       case OvenPhase.baking || OvenPhase.finished:
         return 0;
+      default:
+        return doorOpen;
     }
   }
 
@@ -700,7 +691,7 @@ class OvenDoorFlameGame extends FlameGame {
       case OvenPhase.inserting:
         text = session.holdProgress > 0 ? '그대로 잡고 계세요' : '점선까지 문을 열어 주세요';
       case OvenPhase.closing:
-        text = '문이 닫혀요';
+        text = '문을 닫아 주세요';
       case OvenPhase.baking:
         text = '팔을 내리고 쉬세요';
       case OvenPhase.takingOut:

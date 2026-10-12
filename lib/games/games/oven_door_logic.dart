@@ -50,8 +50,11 @@ class OvenRules {
   static const double graceTime = 0.3;
 
   static const double bakeTime = 8.0; // 굽는 시간(휴식)
-  /// 넣기를 마치면 팔과 상관없이 문이 이 시간 동안 저절로 닫히고 굽기가 시작된다.
-  static const double doorCloseTime = 0.8;
+  /// 넣은 뒤 본인이 문을 이만큼 닫아야(열림 미만) 굽기가 시작된다.
+  static const double closedBelow = 0.15;
+
+  /// 이 시간 안에 문을 못 닫으면 저절로 닫히고 굽기로 넘어간다(경직·센서 드리프트 대비).
+  static const double autoCloseTimeout = 10.0;
   static const double resultTime = 2.0; // 결과 연출
   static const double maxSessionSeconds = 480; // 8분
 
@@ -211,9 +214,13 @@ class OvenSession {
           _enter(OvenPhase.closing);
         });
       case OvenPhase.closing:
-        // 문은 저절로 닫힌다. 큰 dt로 넘긴 시간은 굽기로 이월해 같은 프레임에 이어 간다.
-        if (_phaseTime >= OvenRules.doorCloseTime) {
-          final overshoot = _phaseTime - OvenRules.doorCloseTime;
+        // 본인이 문을 닫으면 굽기 시작. 못 닫으면 정해진 시간 뒤 저절로 닫는다.
+        if (_door < OvenRules.closedBelow) {
+          _enter(OvenPhase.baking);
+        } else if (_phaseTime >= OvenRules.autoCloseTimeout) {
+          // 큰 dt로 넘긴 시간은 굽기로 이월해 같은 프레임에 이어 간다.
+          final overshoot = _phaseTime - OvenRules.autoCloseTimeout;
+          events.add(const OvenEvent('auto_close'));
           _enter(OvenPhase.baking);
           _phaseTime = overshoot;
           _bake(events);
