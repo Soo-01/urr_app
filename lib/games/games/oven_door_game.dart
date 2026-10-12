@@ -33,7 +33,7 @@ const _designH = 900.0;
 const _ovenRect = Rect.fromLTWH(360, 150, 880, 690); // 오븐 몸체
 const _cavity = Rect.fromLTWH(470, 300, 660, 470); // 오븐 속 (닫히면 문이 덮는 곳)
 const _foodFar = Offset(800, 715); // 바게트가 들어가는 깊숙한 끝 (문이 들리면 먼저 열리는 아래쪽 가운데)
-const _foodNear = Offset(560, 950); // 화면 앞, 장갑 반대쪽 (오른팔이면 왼쪽 아래)
+const _foodNear = Offset(800, 950); // 화면 앞 가운데 — 바게트는 정면으로 곧장 드나든다
 
 /// ImageShader용 단위 행렬 (Matrix4는 Flame·Flutter 양쪽에 있어 이름이 겹친다).
 final _identity = Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
