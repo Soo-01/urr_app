@@ -127,6 +127,7 @@ class OvenDoorFlameGame extends FlameGame {
   final List<_Popup> _popups = [];
   bool _resistanceOn = false;
   double _droppedBaked = 0; // 떨어뜨린 것이 반죽(0)인지 빵(1)인지
+  double _clockT = 0; // 불빛 일렁임용 시간
   final Map<String, ui.Image> _img = {};
   late final ArmSide _side;
 
@@ -192,6 +193,7 @@ class OvenDoorFlameGame extends FlameGame {
   void update(double dt) {
     super.update(dt);
     if (!isLoaded || _ended || userPaused) return;
+    _clockT += dt;
     for (final p in _popups) {
       p.life += dt;
     }
@@ -386,7 +388,7 @@ class OvenDoorFlameGame extends FlameGame {
 
   /// 오븐 속: 입구에서 뒤쪽 벽까지 한 점으로 모이는 깊은 터널. 문이 열릴수록 밝아진다.
   void _drawOvenInside(Canvas c) {
-    final light = 0.25 + 0.75 * _shownDoor;
+    final light = _insideLight;
     final inside = _img['inside'];
     if (inside != null) {
       _drawImageRect(c, inside, _cavity);
@@ -422,6 +424,29 @@ class OvenDoorFlameGame extends FlameGame {
           ..color = warm(const Color(0xFF3E2723), const Color(0xFFFFE0B2)).withValues(alpha: 0.8)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 3);
+    // 바닥 안쪽 열선: 굽는 동안 어두운 빨강에서 밝은 주황·노랑으로 달아오른다
+    final coil = Color.lerp(const Color(0xFF4E1B12), const Color(0xFFFFD54F), _heat)!;
+    for (final d in const [0.62, 0.76, 0.88]) {
+      final r = Rect.lerp(o, k, d)!;
+      final y = r.bottom - 6 * (1 - d) - 3;
+      c.drawLine(
+          Offset(r.left + r.width * 0.12, y),
+          Offset(r.right - r.width * 0.12, y),
+          Paint()
+            ..color = coil.withValues(alpha: 0.35 + 0.65 * _heat)
+            ..strokeWidth = 9 * (1 - d) + 3
+            ..strokeCap = StrokeCap.round);
+      if (_heat > 0) {
+        c.drawLine(
+            Offset(r.left + r.width * 0.12, y),
+            Offset(r.right - r.width * 0.12, y),
+            Paint()
+              ..color = const Color(0xFFFF9800).withValues(alpha: 0.35 * _heat)
+              ..strokeWidth = 30 * (1 - d) + 10
+              ..strokeCap = StrokeCap.round
+              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12));
+      }
+    }
     // 깊이를 만드는 테: 입구와 뒤쪽 벽 사이를 원근으로 나눈 사각형들 (가까울수록 간격이 넓다)
     final rib = Paint()
       ..color = warm(const Color(0x55000000), const Color(0x99FFCC80))
@@ -454,11 +479,35 @@ class OvenDoorFlameGame extends FlameGame {
     }
   }
 
+  /// 오븐이 달아오른 정도(0~1). 굽기 시작하면 1.5초에 걸쳐 최대로, 꺼낼 때까지 유지,
+  /// 결과 연출 동안 서서히 식는다.
+  double get _heat {
+    if (!_started) return 0;
+    switch (session.phase) {
+      case OvenPhase.baking:
+        return (session.phaseTime / 1.5).clamp(0.0, 1.0);
+      case OvenPhase.takingOut:
+        return 1;
+      case OvenPhase.result:
+        return (1 - session.phaseTime / OvenRules.resultTime).clamp(0.0, 1.0);
+      default:
+        return 0;
+    }
+  }
+
+  /// 불빛 일렁임 (달아오를수록 크다)
+  double get _flicker => _heat * 0.06 * (sin(_clockT * 11) + 0.6 * sin(_clockT * 17.3));
+
+  /// 오븐 속 밝기: 문이 열린 정도와 오븐 열기 중 큰 쪽.
+  double get _insideLight =>
+      (max(0.25 + 0.75 * _shownDoor, 0.35 + 0.65 * _heat) + _flicker).clamp(0.0, 1.0);
+
   void _drawOvenBody(Canvas c) {
     _drawOvenInside(c);
     final body = _img['oven'];
     if (body != null) {
       _drawImageRect(c, body, _ovenRect);
+      _drawIndicator(c);
       return;
     }
     // 몸체: 오븐 속은 비우고 금속 틀만 칠한다
@@ -477,8 +526,21 @@ class OvenDoorFlameGame extends FlameGame {
         Paint()..color = const Color(0xFF8D8A86));
     c.drawCircle(Offset(_ovenRect.right - 50, _ovenRect.bottom - 70), 26,
         Paint()..color = const Color(0xFF424242));
-    c.drawCircle(Offset(_ovenRect.right - 50, _ovenRect.bottom - 140), 14,
-        Paint()..color = const Color(0xFFFF7043));
+    _drawIndicator(c);
+  }
+
+  /// 오른쪽 아래 표시등: 굽는 동안 켜진다.
+  void _drawIndicator(Canvas c) {
+    final at = Offset(_ovenRect.right - 50, _ovenRect.bottom - 140);
+    c.drawCircle(at, 14, Paint()..color = Color.lerp(const Color(0xFF5D2A1C), const Color(0xFFFF7043), _heat)!);
+    if (_heat > 0) {
+      c.drawCircle(
+          at,
+          30,
+          Paint()
+            ..color = const Color(0xFFFF7043).withValues(alpha: 0.5 * _heat)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10));
+    }
   }
 
   /// 문 네 꼭짓점 [경첩 왼쪽, 경첩 오른쪽, 끝 오른쪽, 끝 왼쪽]. 경첩은 오븐 속 위쪽.
@@ -511,16 +573,27 @@ class OvenDoorFlameGame extends FlameGame {
   void _drawDoor(Canvas c) {
     final q = _doorQuad(_shownDoor);
     final img = _img['door'];
+    final center = _quadCenter(q);
+    final glass = [for (final p in q) Offset.lerp(p, center, 0.28)!];
     if (img != null) {
       _drawImageQuad(c, img, q);
     } else {
       c.drawPath(_quadPath(q), Paint()..color = const Color(0xFF7A7672));
-      // 유리창: 문 안쪽으로 줄인 사각형
-      final center = _quadCenter(q);
-      final glass = [for (final p in q) Offset.lerp(p, center, 0.28)!];
-      c.drawPath(_quadPath(glass),
-          Paint()..color = Color.lerp(const Color(0xFF4E342E), const Color(0xFFFFB74D), 0.3)!);
+      // 유리창: 문 안쪽으로 줄인 사각형. 오븐 속 불빛이 비친다
+      c.drawPath(
+          _quadPath(glass),
+          Paint()
+            ..color = Color.lerp(const Color(0xFF4E342E), const Color(0xFFFFB74D),
+                0.3 + 0.6 * _heat + _flicker)!);
       c.drawPath(_quadPath(glass), _outline(4));
+    }
+    if (_heat > 0) {
+      // 달아오른 불빛이 유리창으로 새어 나온다
+      c.drawPath(
+          _quadPath(glass),
+          Paint()
+            ..color = const Color(0xFFFFA726).withValues(alpha: (0.45 * _heat + _flicker).clamp(0.0, 1.0))
+            ..blendMode = BlendMode.plus);
     }
     c.drawPath(_quadPath(q), _outline(7));
     // 손잡이: 아래 끝 가까이 가로 막대
