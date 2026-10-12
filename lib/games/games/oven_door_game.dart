@@ -32,7 +32,9 @@ const _designW = 1600.0;
 const _designH = 900.0;
 const _ovenRect = Rect.fromLTWH(360, 150, 880, 690); // 오븐 몸체
 const _cavity = Rect.fromLTWH(470, 300, 660, 470); // 오븐 속 (닫히면 문이 덮는 곳)
-const _foodFar = Offset(800, 715); // 바게트가 들어가는 깊숙한 끝 (문이 들리면 먼저 열리는 아래쪽 가운데)
+/// 오븐 속 맨 뒤 벽. 입구에서 이 작은 사각형까지 레일·조명이 모여 깊은 터널처럼 보인다.
+const _backWall = Rect.fromLTWH(735, 455, 130, 90);
+const _foodFar = Offset(800, 540); // 바게트의 깊숙한 끝 (뒤쪽 벽 아래 가운데)
 const _foodNear = Offset(800, 950); // 화면 앞 가운데 — 바게트는 정면으로 곧장 드나든다
 
 /// ImageShader용 단위 행렬 (Matrix4는 Flame·Flutter 양쪽에 있어 이름이 겹친다).
@@ -42,6 +44,7 @@ final _identity = Float64List.fromList([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0
 const _assetFiles = {
   'bg': 'bg_bakery.png',
   'oven': 'oven_body.png',
+  'inside': 'oven_inside.png',
   'door': 'oven_door.png',
   'glove': 'glove.png',
   'icon_hand': 'icon_hand.png',
@@ -123,6 +126,7 @@ class OvenDoorFlameGame extends FlameGame {
   final List<AngleRecord> _history = [];
   final List<_Popup> _popups = [];
   bool _resistanceOn = false;
+  double _droppedBaked = 0; // 떨어뜨린 것이 반죽(0)인지 빵(1)인지
   final Map<String, ui.Image> _img = {};
   late final ArmSide _side;
 
@@ -145,7 +149,13 @@ class OvenDoorFlameGame extends FlameGame {
   Future<void> onLoad() async {
     session = OvenSession(OvenParams.fromConfig(config, resistanceKg: resistanceKg));
     _side = armSideFor(config.bodyPart);
-    final files = {..._assetFiles, 'food': 'food_${session.params.food.id}.png'};
+    final id = session.params.food.id;
+    final files = {
+      ..._assetFiles,
+      'food': 'food_$id.png', // 다 구운 빵
+      'food_raw': 'food_${id}_raw.png', // 반죽 (넣을 때)
+      'food_burnt': 'food_${id}_burnt.png', // 탄 빵
+    };
     for (final e in files.entries) {
       try {
         _img[e.key] = await images.load('oven_door/${e.value}');
@@ -192,7 +202,11 @@ class OvenDoorFlameGame extends FlameGame {
       if (_countdown <= 0) _started = true;
       return;
     }
+    final before = session.phase;
     final events = session.update(dt, doorOpen);
+    if (events.any((e) => e.name == 'drop')) {
+      _droppedBaked = before == OvenPhase.takingOut ? 1 : 0;
+    }
     for (final e in events) {
       _onEvent(e);
     }
@@ -370,21 +384,78 @@ class OvenDoorFlameGame extends FlameGame {
     }
   }
 
-  void _drawOvenBody(Canvas c) {
-    // 오븐 속: 문이 열릴수록 밝아진다
-    final glow =
-        Color.lerp(const Color(0xFF3E2723), const Color(0xFFFFA726), 0.25 + 0.75 * _shownDoor)!;
-    c.drawRect(_cavity, Paint()..color = glow);
-    // 안쪽 선반 레일
-    for (var i = 1; i <= 3; i++) {
-      final y = _cavity.top + _cavity.height * i / 4;
-      c.drawLine(
-          Offset(_cavity.left + 30, y),
-          Offset(_cavity.right - 30, y),
-          Paint()
-            ..color = const Color(0x66FFE0B2)
-            ..strokeWidth = 4);
+  /// 오븐 속: 입구에서 뒤쪽 벽까지 한 점으로 모이는 깊은 터널. 문이 열릴수록 밝아진다.
+  void _drawOvenInside(Canvas c) {
+    final light = 0.25 + 0.75 * _shownDoor;
+    final inside = _img['inside'];
+    if (inside != null) {
+      _drawImageRect(c, inside, _cavity);
+      c.drawRect(_cavity, Paint()..color = Colors.black.withValues(alpha: 0.6 * (1 - light)));
+      return;
     }
+    Color warm(Color dark, Color bright) => Color.lerp(dark, bright, light)!;
+    Path wall(Offset a, Offset b, Offset c2, Offset d) => Path()
+      ..moveTo(a.dx, a.dy)
+      ..lineTo(b.dx, b.dy)
+      ..lineTo(c2.dx, c2.dy)
+      ..lineTo(d.dx, d.dy)
+      ..close();
+    const o = _cavity;
+    const k = _backWall;
+    // 천장·바닥·양 벽 (뒤로 갈수록 밝은 불빛)
+    c.drawPath(wall(o.topLeft, o.topRight, k.topRight, k.topLeft),
+        Paint()..color = warm(const Color(0xFF2B1A12), const Color(0xFF8D4A1C)));
+    c.drawPath(wall(o.bottomLeft, o.bottomRight, k.bottomRight, k.bottomLeft),
+        Paint()..color = warm(const Color(0xFF1E120C), const Color(0xFF6D3714)));
+    for (final side in [
+      wall(o.topLeft, k.topLeft, k.bottomLeft, o.bottomLeft),
+      wall(o.topRight, k.topRight, k.bottomRight, o.bottomRight),
+    ]) {
+      c.drawPath(side, Paint()..color = warm(const Color(0xFF26170F), const Color(0xFF7A3E16)));
+    }
+    // 뒤쪽 벽: 가장 밝은 곳 (열선과 팬)
+    c.drawRect(k, Paint()..color = warm(const Color(0xFF4E2A12), const Color(0xFFFFB74D)));
+    c.drawCircle(
+        k.center,
+        k.height * 0.32,
+        Paint()
+          ..color = warm(const Color(0xFF3E2723), const Color(0xFFFFE0B2)).withValues(alpha: 0.8)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3);
+    // 깊이를 만드는 테: 입구와 뒤쪽 벽 사이를 원근으로 나눈 사각형들 (가까울수록 간격이 넓다)
+    final rib = Paint()
+      ..color = warm(const Color(0x55000000), const Color(0x99FFCC80))
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 3;
+    for (final d in const [0.35, 0.58, 0.73, 0.83, 0.9, 0.95]) {
+      c.drawRect(Rect.lerp(o, k, d)!, rib);
+    }
+    // 양 벽의 선반 레일: 입구에서 뒤쪽 벽까지 이어진다
+    final rail = Paint()
+      ..color = warm(const Color(0xFF5D4037), const Color(0xFFFFCC80))
+      ..strokeWidth = 6
+      ..strokeCap = StrokeCap.round;
+    for (final f in const [0.22, 0.45, 0.68]) {
+      c.drawLine(
+          Offset(o.left + 8, o.top + o.height * f), Offset(k.left, k.top + k.height * f), rail);
+      c.drawLine(
+          Offset(o.right - 8, o.top + o.height * f), Offset(k.right, k.top + k.height * f), rail);
+    }
+    // 천장 조명: 깊이를 따라 줄지어 작아진다
+    for (final d in const [0.2, 0.5, 0.72, 0.86]) {
+      final r = Rect.lerp(o, k, d)!;
+      final size = 26 * (1 - d) + 6;
+      for (final x in [r.left + r.width * 0.25, r.right - r.width * 0.25]) {
+        c.drawOval(
+            Rect.fromCenter(
+                center: Offset(x, r.top + 10 * (1 - d) + 4), width: size * 2, height: size * 0.7),
+            Paint()..color = warm(const Color(0xFF5D4037), const Color(0xFFFFF3E0)));
+      }
+    }
+  }
+
+  void _drawOvenBody(Canvas c) {
+    _drawOvenInside(c);
     final body = _img['oven'];
     if (body != null) {
       _drawImageRect(c, body, _ovenRect);
@@ -513,14 +584,16 @@ class OvenDoorFlameGame extends FlameGame {
     c.drawRRect(cuff, _outline(5));
   }
 
-  /// 바게트: 오븐 깊숙한 곳(가운데)과 화면 앞쪽 사이를 잇는 원근 띠로 그린다.
+  /// 바게트: 오븐 깊숙한 곳(뒤쪽 벽)과 화면 앞쪽 사이를 잇는 원근 띠로 그린다.
   /// [visible]은 깊은 곳에서부터 앞쪽으로 얼마나 나와 있는지(0~1).
-  void _drawBaguette(Canvas c, double visible, {bool burnt = false, double dropY = 0}) {
+  /// [baked]는 0이면 반죽, 1이면 다 구운 빵. 그 사이면 반죽 위에 빵을 겹쳐 서서히 바꾼다.
+  void _drawBaguette(Canvas c, double visible,
+      {double baked = 1, bool burnt = false, double dropY = 0}) {
     if (visible <= 0.01) return;
     final thick = 0.7 + 0.3 * (session.params.loafLength / 2.0);
     final near = Offset.lerp(_foodFar, _foodNear, visible)! + Offset(0, dropY);
-    final farW = 34 * thick;
-    final nearW = (34 + 150 * visible) * thick;
+    final farW = 16 * thick;
+    final nearW = (16 + 170 * visible) * thick;
     final dir = near - _foodFar;
     final len = dir.distance;
     if (len < 1) return;
@@ -531,41 +604,70 @@ class OvenDoorFlameGame extends FlameGame {
       near - n * (nearW / 2),
       _foodFar - n * (farW / 2),
     ];
-    final img = _img['food'];
-    if (img != null && !burnt) {
-      _drawImageQuad(c, img, q);
+
+    final bool usedImage;
+    if (burnt) {
+      usedImage =
+          _drawBreadLayer(c, q, visible, _img['food_burnt'], const Color(0xFF212121), null, 1);
     } else {
-      c.drawPath(_quadPath(q),
-          Paint()..color = burnt ? const Color(0xFF212121) : const Color(0xFFD99A4E));
-      if (!burnt) {
-        for (final t in const [0.3, 0.55, 0.8]) {
-          if (t > visible) break;
-          final a = Offset.lerp(q[0], q[1], t)!;
-          final b = Offset.lerp(q[3], q[2], t)!;
-          c.drawLine(
-              Offset.lerp(a, b, 0.25)!,
-              Offset.lerp(a, b, 0.75)!,
-              Paint()
-                ..color = const Color(0xFFF3D19C)
-                ..strokeWidth = 6
-                ..strokeCap = StrokeCap.round);
-        }
+      final b = baked.clamp(0.0, 1.0);
+      var any = false;
+      if (b < 1) {
+        any |= _drawBreadLayer(c, q, visible, _img['food_raw'], const Color(0xFFEADBC0),
+            const Color(0xFFF7EEDC), 1);
+      }
+      if (b > 0) {
+        any |= _drawBreadLayer(c, q, visible, _img['food'], const Color(0xFFD99A4E),
+            const Color(0xFFF3D19C), b);
+      }
+      usedImage = any;
+    }
+    if (usedImage) return; // 그림에는 윤곽과 끝 모양이 들어 있다
+    c.drawPath(_quadPath(q), _outline(5));
+    final cap = burnt
+        ? const Color(0xFF212121)
+        : Color.lerp(const Color(0xFFDCC8A4), const Color(0xFFC8843C), baked.clamp(0.0, 1.0))!;
+    c.drawCircle(near, nearW / 2, Paint()..color = cap);
+    c.drawCircle(near, nearW / 2, _outline(5));
+  }
+
+  /// 빵 한 겹. 그림이 있으면 그림을, 없으면 색 도형과 칼집을 [opacity]만큼 그린다.
+  /// 그림을 썼으면 true.
+  bool _drawBreadLayer(Canvas c, List<Offset> q, double visible, ui.Image? img, Color fill,
+      Color? score, double opacity) {
+    if (img != null) {
+      _drawImageQuad(c, img, q, opacity: opacity);
+      return true;
+    }
+    c.drawPath(_quadPath(q), Paint()..color = fill.withValues(alpha: opacity));
+    if (score != null) {
+      for (final t in const [0.3, 0.55, 0.8]) {
+        if (t > visible) break;
+        final a = Offset.lerp(q[0], q[1], t)!;
+        final b = Offset.lerp(q[3], q[2], t)!;
+        c.drawLine(
+            Offset.lerp(a, b, 0.25)!,
+            Offset.lerp(a, b, 0.75)!,
+            Paint()
+              ..color = score.withValues(alpha: opacity)
+              ..strokeWidth = 6
+              ..strokeCap = StrokeCap.round);
       }
     }
-    c.drawPath(_quadPath(q), _outline(5));
-    c.drawCircle(near, nearW / 2,
-        Paint()..color = burnt ? const Color(0xFF212121) : const Color(0xFFC8843C));
-    c.drawCircle(near, nearW / 2, _outline(5));
+    return false;
   }
 
   void _drawFood(Canvas c) {
     final p = session.holdProgress;
     switch (session.phase) {
       case OvenPhase.inserting:
-        // 앞쪽에서 가운데 깊숙이 밀려 들어간다
-        _drawBaguette(c, 1 - p);
-      case OvenPhase.closing || OvenPhase.baking:
-        _drawBaguette(c, 0.12);
+        // 반죽이 앞쪽에서 오븐 깊숙이 밀려 들어간다
+        _drawBaguette(c, 1 - p, baked: 0);
+      case OvenPhase.closing:
+        _drawBaguette(c, 0.12, baked: 0);
+      case OvenPhase.baking:
+        // 굽는 동안 반죽이 빵으로 서서히 바뀐다
+        _drawBaguette(c, 0.12, baked: 1 - session.bakeRemaining / OvenRules.bakeTime);
       case OvenPhase.takingOut:
         // 버티는 동안 가운데에서 앞으로 길게 뻗어 나온다
         _drawBaguette(c, 0.12 + 0.88 * p);
@@ -576,7 +678,7 @@ class OvenDoorFlameGame extends FlameGame {
             _drawBaguette(c, 1.0);
             _drawSteam(c, _foodNear + const Offset(0, -150));
           case FoodOutcome.dropped:
-            _drawBaguette(c, 0.6, dropY: 260 * t);
+            _drawBaguette(c, 0.6, baked: _droppedBaked, dropY: 260 * t);
           case FoodOutcome.burnt:
             _drawBaguette(c, 0.4, burnt: true);
             _drawSteam(c, _foodFar, color: const Color(0x99616161));
@@ -721,7 +823,7 @@ class OvenDoorFlameGame extends FlameGame {
   }
 
   /// 이미지를 네 꼭짓점 [왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래]에 맞춰 늘려 그린다.
-  void _drawImageQuad(Canvas c, ui.Image img, List<Offset> q) {
+  void _drawImageQuad(Canvas c, ui.Image img, List<Offset> q, {double opacity = 1}) {
     final w = img.width.toDouble();
     final h = img.height.toDouble();
     final t = [Offset.zero, Offset(w, 0), Offset(w, h), Offset(0, h)];
@@ -731,6 +833,7 @@ class OvenDoorFlameGame extends FlameGame {
         vertices,
         BlendMode.srcOver,
         Paint()
+          ..color = Colors.black.withValues(alpha: opacity) // 셰이더 그림의 투명도
           ..shader =
               ui.ImageShader(img, TileMode.clamp, TileMode.clamp, _identity));
   }
