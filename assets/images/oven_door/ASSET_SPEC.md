@@ -53,7 +53,11 @@ warm cozy rustic bakery, painterly game illustration, soft golden-orange lightin
 rich but clean textures, clear readable silhouettes, no text, no watermark
 ```
 
-**물체(투명 배경 필요)** 는 끝에 아래를 붙여 초록 배경으로 만든 뒤 배경을 지운다:
+**물체(투명 배경 필요)** 는 AI에게 **투명 PNG로 바로** 받는다. 끝에 아래를 붙인다:
+```
+isolated object, transparent background (PNG with alpha channel), no shadow on the background
+```
+투명 PNG를 못 주는 도구라면 대신 아래를 붙여 초록 배경으로 받고 배경을 지운다(`docs/sprite_creation_guide.md`):
 ```
 isolated on a solid pure green background (#00FF00), even lighting, no shadows on background
 ```
@@ -61,9 +65,9 @@ isolated on a solid pure green background (#00FF00), even lighting, no shadows o
 | 에셋 | 프롬프트 |
 |---|---|
 | bg_bakery | `first-person view inside a cozy rustic bakery at dusk, wooden ceiling beams, brick walls, two warm pendant lamps, arched windows on both sides with evening light, shelves with jars and small plants, the center of the image is a plain dark wall area reserved for a large oven, slightly blurred background, 16:9` |
-| oven_body | `front view of a large heavy cast-iron bakery oven, weathered dark grey-brown metal with rivets, a thick horizontal bar on top, a small glowing orange indicator light and a round dial on the lower right, the oven opening is a large plain black rectangle, straight-on orthographic view` → 생성 후 검은 입구를 지워 투명하게 |
+| oven_body | `front view of a large heavy cast-iron bakery oven, weathered dark grey-brown metal with rivets, a thick horizontal bar on top, a small glowing orange indicator light and a round dial on the lower right, the large rectangular oven opening is completely empty and fully transparent, straight-on orthographic view` (입구도 투명하게) |
 | oven_inside | `looking straight into a very deep industrial bakery tunnel oven, one-point perspective with the vanishing point slightly below center, metal racks and rails on both side walls receding into the distance, rows of glowing heat lamps on the ceiling getting smaller with depth, bright orange glow and a round fan grille at the far back wall, warm haze, symmetrical, 4:3` |
-| oven_door | `front view of a flat heavy cast-iron sliding oven door panel with no hinges, a large empty rectangular window opening in the middle (no glass, solid green behind it), a sturdy vertical metal grab handle on the lower right edge, the lower center left plain, riveted edges, weathered texture, straight-on orthographic view` |
+| oven_door | `front view of a flat heavy cast-iron sliding oven door panel with no hinges, a large rectangular window cut-out in the middle that is completely empty and fully transparent (no glass, see-through hole), a sturdy vertical metal grab handle on the lower right edge, the lower center left plain, riveted edges, weathered texture, straight-on orthographic view` |
 | glove | `a right hand wearing a thick dark grey quilted oven mitt with a brown leather cuff, seen from the back of the hand, fingers wrapped around an invisible vertical bar, gripping firmly, cut off at the wrist` |
 | food_baguette | `a long golden-brown crusty baguette with diagonal score marks, lightly dusted with flour, side view lying perfectly horizontal, fills the frame from left to right` |
 | food_baguette_raw | `the same baguette shape as unbaked pale dough with diagonal score marks, soft matte surface, side view lying perfectly horizontal, fills the frame from left to right` |
@@ -77,5 +81,5 @@ isolated on a solid pure green background (#00FF00), even lighting, no shadows o
 2. **오븐 속은 터널 원근**이 핵심이다. 소실점이 가운데에서 크게 벗어나면 바게트가 나오는 선과 어긋난다.
 3. 문·오븐 몸체는 **정면(orthographic)** 으로 받는다. 비스듬하면 코드의 원근 변형과 어긋난다.
 4. 바게트 3종(반죽·빵·탄 것)은 **하나를 만든 뒤 "same baguette but …"으로 변형**해 길이·굵기를 맞춘다. 다르면 굽는 동안 겹쳐 바뀔 때 튄다.
-5. 배경 지우기는 `docs/sprite_creation_guide.md`를 따른다. 문의 유리창 자리는 완전히 투명하게 지운다(유리는 코드가 그림). 그 밖의 반투명한 곳은 불투명하게 정리한다.
+5. 투명 PNG로 받으면 **배경뿐 아니라 문 유리창 자리와 오븐 입구도 투명**한지 확인한다(유리는 코드가 그림). 그 안이 채워져 나오면 다시 생성하거나 그 부분만 지운다. 그 밖의 반투명한 곳(가장자리 번짐 등)은 불투명하게 정리한다.
 6. 파일을 넣고 `flutter run -t lib/dev_preview.dart`로 확인한다.
