@@ -293,13 +293,15 @@ class OvenDoorFlameGame extends FlameGame {
 
     _drawBackground(canvas);
     _drawOvenBody(canvas);
+    final foodInFront = _foodInFront;
     _mirrored(canvas, () {
       _drawRails(canvas);
+      if (!foodInFront) _drawFood(canvas);
       _drawGhostDoor(canvas);
       _drawDoor(canvas);
     });
     _mirrored(canvas, () {
-      _drawFood(canvas);
+      if (foodInFront) _drawFood(canvas);
       _drawGlove(canvas);
     });
     _drawHud(canvas);
@@ -322,6 +324,15 @@ class OvenDoorFlameGame extends FlameGame {
       _drawOverlay(canvas, '${_countdown.ceil().clamp(1, 3)}', '문 손잡이를 잡고 준비하세요!');
     }
     canvas.restore();
+  }
+
+  /// 빵이 문 앞(플레이어 쪽)에 있는가. 넣기 전 앞에 놓인 반죽과 결과 장면만 앞에 있고,
+  /// 그 밖에는 오븐 속에 있으므로 문 뒤에 그려 닫힌 문의 유리창 너머로 보이게 한다.
+  /// 문이 열려 빵이 문 앞으로 뻗어 나올 때 그 부분은 문 아래쪽으로 보이므로 가려지지 않는다.
+  bool get _foodInFront {
+    final phase = session.phase;
+    return phase == OvenPhase.result ||
+        (phase == OvenPhase.inserting && session.holdProgress == 0);
   }
 
   /// 화면에 보이는 문 열림. 문은 팔을 따라가고, 굽는 동안에는 닫혀 있다
@@ -584,29 +595,44 @@ class OvenDoorFlameGame extends FlameGame {
     final img = _img['door'];
     final glass = Rect.fromLTRB(d.left + d.width * 0.14, d.top + d.height * 0.14,
         d.right - d.width * 0.14, d.bottom - d.height * 0.22);
+    final glassR = RRect.fromRectAndRadius(glass, const Radius.circular(8));
     if (img != null) {
-      _drawImageRect(c, img, d);
+      _drawImageRect(c, img, d); // 그림의 유리창 자리는 투명하게 비워 둔다
     } else {
-      c.drawRRect(RRect.fromRectAndRadius(d, const Radius.circular(10)),
-          Paint()..color = const Color(0xFF7A7672));
-      // 유리창: 오븐 속 불빛이 비친다
-      c.drawRRect(
-          RRect.fromRectAndRadius(glass, const Radius.circular(8)),
-          Paint()
-            ..color = Color.lerp(const Color(0xFF4E342E), const Color(0xFFFFB74D),
-                (0.3 + 0.6 * _heat + _flicker).clamp(0.0, 1.0))!);
-      c.drawRRect(RRect.fromRectAndRadius(glass, const Radius.circular(8)), _outline(4));
-      c.drawRRect(RRect.fromRectAndRadius(d, const Radius.circular(10)), _outline(7));
+      final panel = Path()
+        ..fillType = PathFillType.evenOdd
+        ..addRRect(RRect.fromRectAndRadius(d, const Radius.circular(10)))
+        ..addRRect(glassR);
+      c.drawPath(panel, Paint()..color = const Color(0xFF7A7672));
     }
+    // 유리: 오븐 속(빵이 익어 가는 모습)이 비치도록 옅게만 칠하고, 비스듬한 반사광을 얹는다
+    c.drawRRect(glassR, Paint()..color = const Color(0xFF3E2723).withValues(alpha: 0.22));
     if (_heat > 0) {
-      // 달아오른 불빛이 유리창으로 새어 나온다 (문 그림 위에도 더한다)
+      // 달아오른 불빛이 유리에 어린다. 빵이 가려지지 않게 옅게.
       c.drawRRect(
-          RRect.fromRectAndRadius(glass, const Radius.circular(8)),
+          glassR,
           Paint()
             ..color = const Color(0xFFFFA726)
-                .withValues(alpha: (0.45 * _heat + _flicker).clamp(0.0, 1.0))
+                .withValues(alpha: (0.18 * _heat + _flicker * 0.5).clamp(0.0, 1.0))
             ..blendMode = BlendMode.plus);
     }
+    c.save();
+    c.clipRRect(glassR);
+    final shine = Paint()..color = Colors.white.withValues(alpha: 0.16);
+    for (final (x, w) in [(0.18, 0.10), (0.34, 0.04)]) {
+      final x0 = glass.left + glass.width * x;
+      c.drawPath(
+          Path()
+            ..moveTo(x0, glass.bottom)
+            ..lineTo(x0 + glass.width * w, glass.bottom)
+            ..lineTo(x0 + glass.width * (w + 0.22), glass.top)
+            ..lineTo(x0 + glass.width * 0.22, glass.top)
+            ..close(),
+          shine);
+    }
+    c.restore();
+    c.drawRRect(glassR, _outline(4));
+    if (img == null) c.drawRRect(RRect.fromRectAndRadius(d, const Radius.circular(10)), _outline(7));
     // 레일 바퀴: 문 양옆 위아래
     for (final p in [
       Offset(d.left - 6, d.top + 40),
@@ -792,20 +818,23 @@ class OvenDoorFlameGame extends FlameGame {
     return false;
   }
 
+  /// 오븐 속에 놓인 빵의 위치(0=가장 깊은 곳, 1=화면 앞). 닫힌 문의 유리창 안에 들어온다.
+  static const double _inOven = 0.22;
+
   void _drawFood(Canvas c) {
     final p = session.holdProgress;
     switch (session.phase) {
       case OvenPhase.inserting:
         // 반죽이 앞쪽에서 오븐 깊숙이 밀려 들어간다
-        _drawBaguette(c, 1 - p, baked: 0);
+        _drawBaguette(c, 1 - (1 - _inOven) * p, baked: 0);
       case OvenPhase.closing:
-        _drawBaguette(c, 0.12, baked: 0);
+        _drawBaguette(c, _inOven, baked: 0);
       case OvenPhase.baking:
         // 굽는 동안 반죽이 빵으로 서서히 바뀐다
-        _drawBaguette(c, 0.12, baked: 1 - session.bakeRemaining / OvenRules.bakeTime);
+        _drawBaguette(c, _inOven, baked: 1 - session.bakeRemaining / OvenRules.bakeTime);
       case OvenPhase.takingOut:
         // 버티는 동안 가운데에서 앞으로 길게 뻗어 나온다
-        _drawBaguette(c, 0.12 + 0.88 * p);
+        _drawBaguette(c, _inOven + (1 - _inOven) * p);
       case OvenPhase.result:
         final t = (session.phaseTime / OvenRules.resultTime).clamp(0.0, 1.0);
         switch (session.lastOutcome) {

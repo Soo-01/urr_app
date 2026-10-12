@@ -22,7 +22,7 @@
 | `bg_bakery.png` | 1600×900 | 화면 전체 | 가운데(오븐 자리)는 단순하게. 사람·글자 없음 |
 | `oven_body.png` | 880×690 | 오븐 몸체 (화면 x 360~1240, y 150~840) | **오븐 입구 자리(왼쪽 위 110,150 에서 660×470)는 투명**. 정면 |
 | `oven_inside.png` | 660×470 | 오븐 입구 안쪽 전체 | **깊은 터널 원근**: 소실점이 가운데 약간 아래(입구 기준 330,240). 문이 닫혀 있으면 코드가 어둡게 덮는다 |
-| `oven_door.png` | 684×494 | 문 판 정면 (레일을 따라 위로 미끄러짐) | **경첩 없는 평평한 판**, 가운데 유리창, **손잡이는 오른쪽 가장자리 아래쪽에 세로로**(왼팔이면 코드가 좌우 반전). 아래 가운데는 비워 둘 것(빵이 드나드는 길). 변형 없이 그대로 위로 옮겨 그린다. 레일과 바퀴는 코드가 그림 |
+| `oven_door.png` | 684×494 | 문 판 정면 (레일을 따라 위로 미끄러짐) | **경첩 없는 평평한 판**, 가운데 유리창은 **완전히 투명하게 비울 것**(유리 너머로 빵이 익어 가는 모습이 보여야 함 — 옅은 색과 반사광은 코드가 얹음), **손잡이는 오른쪽 가장자리 아래쪽에 세로로**(왼팔이면 코드가 좌우 반전). 아래 가운데는 비워 둘 것(빵이 드나드는 길). 변형 없이 그대로 위로 옮겨 그린다. 레일과 바퀴는 코드가 그림 |
 | `glove.png` | 512×512 | 문 아래 손잡이를 잡은 손 | **오른손** 오븐 장갑이 **세로 막대 손잡이를 옆에서 감아쥔** 모습(손등이 보이게), 막대는 그리지 않음. 손목에서 자름(소매는 코드가 그림). 왼팔이면 코드가 좌우 반전 |
 | `food_baguette.png` | 1024×256 | 오븐 뒤쪽 벽 → 화면 앞 가운데까지 정면으로 뻗은 빵 | **다 구운** 바게트, 옆모습, 가로로 꽉 차게. **왼쪽 끝 = 오븐 안쪽, 오른쪽 끝 = 플레이어 쪽** |
 | `tray.png` | 1024×384 | 바게트 아래 철판 (오븐 안쪽 → 화면 앞) | **위에서 내려다본** 직사각형 오븐 트레이, 가로로 꽉 차게. **왼쪽 끝 = 오븐 안쪽, 오른쪽 끝 = 플레이어 쪽**. 앞쪽 턱은 코드가 그린다 |
@@ -63,7 +63,7 @@ isolated on a solid pure green background (#00FF00), even lighting, no shadows o
 | bg_bakery | `first-person view inside a cozy rustic bakery at dusk, wooden ceiling beams, brick walls, two warm pendant lamps, arched windows on both sides with evening light, shelves with jars and small plants, the center of the image is a plain dark wall area reserved for a large oven, slightly blurred background, 16:9` |
 | oven_body | `front view of a large heavy cast-iron bakery oven, weathered dark grey-brown metal with rivets, a thick horizontal bar on top, a small glowing orange indicator light and a round dial on the lower right, the oven opening is a large plain black rectangle, straight-on orthographic view` → 생성 후 검은 입구를 지워 투명하게 |
 | oven_inside | `looking straight into a very deep industrial bakery tunnel oven, one-point perspective with the vanishing point slightly below center, metal racks and rails on both side walls receding into the distance, rows of glowing heat lamps on the ceiling getting smaller with depth, bright orange glow and a round fan grille at the far back wall, warm haze, symmetrical, 4:3` |
-| oven_door | `front view of a flat heavy cast-iron sliding oven door panel with no hinges, rectangular glass window in the middle showing a dim orange glow, a sturdy vertical metal grab handle on the lower right edge, the lower center left plain, riveted edges, weathered texture, straight-on orthographic view` |
+| oven_door | `front view of a flat heavy cast-iron sliding oven door panel with no hinges, a large empty rectangular window opening in the middle (no glass, solid green behind it), a sturdy vertical metal grab handle on the lower right edge, the lower center left plain, riveted edges, weathered texture, straight-on orthographic view` |
 | glove | `a right hand wearing a thick dark grey quilted oven mitt with a brown leather cuff, seen from the back of the hand, fingers wrapped around an invisible vertical bar, gripping firmly, cut off at the wrist` |
 | food_baguette | `a long golden-brown crusty baguette with diagonal score marks, lightly dusted with flour, side view lying perfectly horizontal, fills the frame from left to right` |
 | food_baguette_raw | `the same baguette shape as unbaked pale dough with diagonal score marks, soft matte surface, side view lying perfectly horizontal, fills the frame from left to right` |
@@ -77,5 +77,5 @@ isolated on a solid pure green background (#00FF00), even lighting, no shadows o
 2. **오븐 속은 터널 원근**이 핵심이다. 소실점이 가운데에서 크게 벗어나면 바게트가 나오는 선과 어긋난다.
 3. 문·오븐 몸체는 **정면(orthographic)** 으로 받는다. 비스듬하면 코드의 원근 변형과 어긋난다.
 4. 바게트 3종(반죽·빵·탄 것)은 **하나를 만든 뒤 "same baguette but …"으로 변형**해 길이·굵기를 맞춘다. 다르면 굽는 동안 겹쳐 바뀔 때 튄다.
-5. 배경 지우기는 `docs/sprite_creation_guide.md`를 따른다. 문의 유리창처럼 반투명한 곳은 불투명하게 정리한다.
+5. 배경 지우기는 `docs/sprite_creation_guide.md`를 따른다. 문의 유리창 자리는 완전히 투명하게 지운다(유리는 코드가 그림). 그 밖의 반투명한 곳은 불투명하게 정리한다.
 6. 파일을 넣고 `flutter run -t lib/dev_preview.dart`로 확인한다.
