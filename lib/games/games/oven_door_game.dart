@@ -276,9 +276,9 @@ class OvenDoorFlameGame extends FlameGame {
 
   // ─── 렌더 (1인칭, 컨셉 이미지 docs/오븐게임_컨셉_이미지_20261005.png 구도) ───
   //
-  // 문은 위쪽 경첩. 장갑이 문 아래 끝의 플레이어 쪽(오른팔이면 오른쪽)을 잡고 위로
-  // 들어 올려 연다. 다 열리면 문이 위로 젖혀져 오븐 속이 드러나고, 바게트는 가운데로
-  // 들어가고 나온다. 왼팔(lShoulderRo)이면 장갑 위치만 좌우로 뒤집는다.
+  // 문은 양옆 레일을 따라 위로 미끄러져 올라간다(경첩 없음, 그림이 찌그러지지 않는다).
+  // 장갑이 문 아래 손잡이의 플레이어 쪽(오른팔이면 오른쪽)을 받쳐 들어 올린다. 바게트는
+  // 정면 가운데로 드나든다. 왼팔(lShoulderRo)이면 장갑 위치만 좌우로 뒤집는다.
   // 에셋(assets/images/oven_door/*.png)이 있으면 쓰고, 없으면 도형으로 그린다.
 
   @override
@@ -293,6 +293,7 @@ class OvenDoorFlameGame extends FlameGame {
     _drawBackground(canvas);
     _drawOvenBody(canvas);
     _mirrored(canvas, () {
+      _drawRails(canvas);
       _drawGhostDoor(canvas);
       _drawDoor(canvas);
     });
@@ -543,21 +544,26 @@ class OvenDoorFlameGame extends FlameGame {
     }
   }
 
-  /// 문 네 꼭짓점 [경첩 왼쪽, 경첩 오른쪽, 끝 오른쪽, 끝 왼쪽]. 경첩은 오븐 속 위쪽.
-  /// 열릴수록 아래 끝이 위로 올라가며 플레이어 쪽으로 다가와 넓어진다.
-  List<Offset> _doorQuad(double open) {
-    final theta = open * 80 * pi / 180;
-    final h = _cavity.height;
-    final hingeY = _cavity.top;
-    final freeY = hingeY + h * cos(theta) - h * 0.2 * sin(theta);
-    final halfW = _cavity.width / 2 * (1 + 0.3 * sin(theta));
-    final cx = _cavity.center.dx;
-    return [
-      Offset(_cavity.left, hingeY),
-      Offset(_cavity.right, hingeY),
-      Offset(cx + halfW, freeY),
-      Offset(cx - halfW, freeY),
-    ];
+  /// 문: 오븐 입구보다 조금 큰 판. 열림(0~1)만큼 레일을 따라 위로 미끄러져 올라간다.
+  /// 다 열면 문 아래 끝이 입구 위쪽까지 올라가 오븐 속 전체가 보인다.
+  Rect _doorRect(double open) => _cavity.inflate(12).shift(Offset(0, -open * _cavity.height));
+
+  /// 문 아래쪽 가로 손잡이의 높이.
+  double _handleY(Rect door) => door.bottom - door.height * 0.08;
+
+  /// 문이 미끄러져 올라가는 레일: 오븐 입구 양옆, 오븐 아래에서 화면 위까지.
+  void _drawRails(Canvas c) {
+    for (final x in [_cavity.left - 22.0, _cavity.right + 22.0]) {
+      final rail = Rect.fromLTRB(x - 9, 0, x + 9, _cavity.bottom + 22);
+      c.drawRect(rail, Paint()..color = const Color(0xFF8D8A86));
+      c.drawRect(rail, _outline(4));
+      c.drawLine(
+          Offset(x, 0),
+          Offset(x, _cavity.bottom + 22),
+          Paint()
+            ..color = const Color(0xFF4E4A46)
+            ..strokeWidth = 4);
+    }
   }
 
   Path _quadPath(List<Offset> q) => Path()
@@ -567,65 +573,74 @@ class OvenDoorFlameGame extends FlameGame {
     ..lineTo(q[3].dx, q[3].dy)
     ..close();
 
-  Offset _quadCenter(List<Offset> q) => Offset(
-      (q[0].dx + q[1].dx + q[2].dx + q[3].dx) / 4, (q[0].dy + q[1].dy + q[2].dy + q[3].dy) / 4);
-
   void _drawDoor(Canvas c) {
-    final q = _doorQuad(_shownDoor);
+    final d = _doorRect(_shownDoor);
     final img = _img['door'];
-    final center = _quadCenter(q);
-    final glass = [for (final p in q) Offset.lerp(p, center, 0.28)!];
+    final glass = Rect.fromLTRB(d.left + d.width * 0.14, d.top + d.height * 0.14,
+        d.right - d.width * 0.14, d.bottom - d.height * 0.22);
     if (img != null) {
-      _drawImageQuad(c, img, q);
+      _drawImageRect(c, img, d);
     } else {
-      c.drawPath(_quadPath(q), Paint()..color = const Color(0xFF7A7672));
-      // 유리창: 문 안쪽으로 줄인 사각형. 오븐 속 불빛이 비친다
-      c.drawPath(
-          _quadPath(glass),
+      c.drawRRect(RRect.fromRectAndRadius(d, const Radius.circular(10)),
+          Paint()..color = const Color(0xFF7A7672));
+      // 유리창: 오븐 속 불빛이 비친다
+      c.drawRRect(
+          RRect.fromRectAndRadius(glass, const Radius.circular(8)),
           Paint()
             ..color = Color.lerp(const Color(0xFF4E342E), const Color(0xFFFFB74D),
-                0.3 + 0.6 * _heat + _flicker)!);
-      c.drawPath(_quadPath(glass), _outline(4));
+                (0.3 + 0.6 * _heat + _flicker).clamp(0.0, 1.0))!);
+      c.drawRRect(RRect.fromRectAndRadius(glass, const Radius.circular(8)), _outline(4));
+      c.drawRRect(RRect.fromRectAndRadius(d, const Radius.circular(10)), _outline(7));
     }
     if (_heat > 0) {
-      // 달아오른 불빛이 유리창으로 새어 나온다
-      c.drawPath(
-          _quadPath(glass),
+      // 달아오른 불빛이 유리창으로 새어 나온다 (문 그림 위에도 더한다)
+      c.drawRRect(
+          RRect.fromRectAndRadius(glass, const Radius.circular(8)),
           Paint()
-            ..color = const Color(0xFFFFA726).withValues(alpha: (0.45 * _heat + _flicker).clamp(0.0, 1.0))
+            ..color = const Color(0xFFFFA726)
+                .withValues(alpha: (0.45 * _heat + _flicker).clamp(0.0, 1.0))
             ..blendMode = BlendMode.plus);
     }
-    c.drawPath(_quadPath(q), _outline(7));
-    // 손잡이: 아래 끝 가까이 가로 막대
-    final left = Offset.lerp(q[3], q[0], 0.08)!;
-    final right = Offset.lerp(q[2], q[1], 0.08)!;
+    // 레일 바퀴: 문 양옆 위아래
+    for (final p in [
+      Offset(d.left - 6, d.top + 40),
+      Offset(d.left - 6, d.bottom - 40),
+      Offset(d.right + 6, d.top + 40),
+      Offset(d.right + 6, d.bottom - 40),
+    ]) {
+      c.drawCircle(p, 11, Paint()..color = const Color(0xFF424242));
+      c.drawCircle(p, 11, _outline(3));
+    }
+    if (img != null) return; // 문 그림에 손잡이가 들어 있다
+    final y = _handleY(d);
     c.drawLine(
-        Offset.lerp(left, right, 0.15)!,
-        Offset.lerp(left, right, 0.85)!,
+        Offset(d.left + d.width * 0.15, y),
+        Offset(d.right - d.width * 0.15, y),
         Paint()
           ..color = const Color(0xFFBDBDBD)
           ..strokeWidth = 16
           ..strokeCap = StrokeCap.round);
   }
 
-  /// 요구 열림만큼 열린 점선 문 — "여기까지 열기".
+  /// 요구 열림 높이까지 올린 문의 점선 테두리 — "여기까지 올리기".
   void _drawGhostDoor(Canvas c) {
     final phase = session.phase;
     if (phase != OvenPhase.inserting && phase != OvenPhase.takingOut) return;
-    final q = _doorQuad(session.params.requiredOpen);
+    final d = _doorRect(session.params.requiredOpen);
+    final corners = [d.topLeft, d.topRight, d.bottomRight, d.bottomLeft];
     final paint = Paint()
       ..color = _warn
       ..strokeWidth = 6;
     for (var i = 0; i < 4; i++) {
-      _dashedLine(c, q[i], q[(i + 1) % 4], paint);
+      _dashedLine(c, corners[i], corners[(i + 1) % 4], paint);
     }
   }
 
-  /// 장갑: 문 손잡이를 잡고 같이 움직인다. 소매는 화면 아래 플레이어 쪽에서 들어온다.
+  /// 장갑: 문 아래 손잡이를 받쳐 들고 같이 올라간다. 소매는 화면 아래 플레이어 쪽에서 들어온다.
   void _drawGlove(Canvas c) {
-    final q = _doorQuad(_shownDoor);
-    final grip = Offset.lerp(
-        Offset.lerp(q[3], q[0], 0.08)!, Offset.lerp(q[2], q[1], 0.08)!, 0.8)!;
+    final d = _doorRect(_shownDoor);
+    // 손잡이를 아래에서 받쳐 든다 (오른팔이면 오른쪽)
+    final grip = Offset(d.left + d.width * 0.8, _handleY(d) + 22);
     c.drawLine(
         grip + const Offset(30, 90),
         const Offset(1560, 940),

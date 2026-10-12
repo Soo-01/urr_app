@@ -22,7 +22,7 @@
 | `bg_bakery.png` | 1600×900 | 화면 전체 | 가운데(오븐 자리)는 단순하게. 사람·글자 없음 |
 | `oven_body.png` | 880×690 | 오븐 몸체 (화면 x 360~1240, y 150~840) | **오븐 입구 자리(왼쪽 위 110,150 에서 660×470)는 투명**. 정면 |
 | `oven_inside.png` | 660×470 | 오븐 입구 안쪽 전체 | **깊은 터널 원근**: 소실점이 가운데 약간 아래(입구 기준 330,240). 문이 닫혀 있으면 코드가 어둡게 덮는다 |
-| `oven_door.png` | 660×470 | 닫힌 문 정면 | **위쪽이 경첩, 아래 가장자리에 가로 손잡이**. 유리창. 코드가 위로 들어 올리는 원근으로 변형 |
+| `oven_door.png` | 684×494 | 문 판 정면 (레일을 따라 위로 미끄러짐) | **경첩 없는 평평한 판**, 가운데 유리창, **아래 가장자리에 가로 손잡이**. 변형 없이 그대로 위로 옮겨 그린다. 레일과 바퀴는 코드가 그림 |
 | `glove.png` | 512×512 | 문 아래 손잡이를 잡은 손 | **오른손** 오븐 장갑을 **손등 쪽**에서 본 모습, 손가락 위로, 손잡이를 아래에서 받쳐 드는 자세. 손목에서 자름(소매는 코드가 그림). 왼팔이면 코드가 좌우 반전 |
 | `food_baguette.png` | 1024×256 | 오븐 뒤쪽 벽 → 화면 앞 가운데까지 정면으로 뻗은 빵 | **다 구운** 바게트, 옆모습, 가로로 꽉 차게. **왼쪽 끝 = 오븐 안쪽, 오른쪽 끝 = 플레이어 쪽** |
 | `icon_hand.png` | 128×128 | 왼쪽 HUD | 손바닥 |
@@ -62,7 +62,7 @@ isolated on a solid pure green background (#00FF00), even lighting, no shadows o
 | bg_bakery | `first-person view inside a cozy rustic bakery at dusk, wooden ceiling beams, brick walls, two warm pendant lamps, arched windows on both sides with evening light, shelves with jars and small plants, the center of the image is a plain dark wall area reserved for a large oven, slightly blurred background, 16:9` |
 | oven_body | `front view of a large heavy cast-iron bakery oven, weathered dark grey-brown metal with rivets, a thick horizontal bar on top, a small glowing orange indicator light and a round dial on the lower right, the oven opening is a large plain black rectangle, straight-on orthographic view` → 생성 후 검은 입구를 지워 투명하게 |
 | oven_inside | `looking straight into a very deep industrial bakery tunnel oven, one-point perspective with the vanishing point slightly below center, metal racks and rails on both side walls receding into the distance, rows of glowing heat lamps on the ceiling getting smaller with depth, bright orange glow and a round fan grille at the far back wall, warm haze, symmetrical, 4:3` |
-| oven_door | `front view of a closed cast-iron oven door, hinged at the top, rectangular glass window in the middle showing a dim orange glow, a sturdy horizontal metal handle bar along the bottom edge, weathered texture, straight-on orthographic view` |
+| oven_door | `front view of a flat heavy cast-iron sliding oven door panel with no hinges, rectangular glass window in the middle showing a dim orange glow, a sturdy horizontal metal handle bar along the bottom edge, riveted edges, weathered texture, straight-on orthographic view` |
 | glove | `a right hand wearing a thick dark grey quilted oven mitt with a brown leather cuff, seen from the back of the hand, fingers pointing up, hand lifting a bar from below, cut off at the wrist` |
 | food_baguette | `a long golden-brown crusty baguette with diagonal score marks, lightly dusted with flour, side view lying perfectly horizontal, fills the frame from left to right` |
 | food_baguette_raw | `the same baguette shape as unbaked pale dough with diagonal score marks, soft matte surface, side view lying perfectly horizontal, fills the frame from left to right` |
