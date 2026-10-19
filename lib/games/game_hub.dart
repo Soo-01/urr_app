@@ -23,7 +23,7 @@ import 'games/tug_of_war_game.dart';
 
 /// 환자의 측정 가동범위(PROM/AROM)로 각도를 정규화해야 하는 게임.
 /// 나머지 게임은 아직 고정 범위(-100°~100°)를 쓴다.
-const Set<String> gamesNeedingMeasuredRom = {'shield_guard', 'oven_door'};
+const Set<String> gamesNeedingMeasuredRom = {'shield_guard', 'oven_door', 'trot_rhythm'};
 
 bool gameNeedsMeasuredRom(String gameId) => gamesNeedingMeasuredRom.contains(gameId);
 

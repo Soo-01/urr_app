@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../bluetooth.dart';
+import '../../robot_protocol.dart';
 import '../game_base.dart';
 import '../game_motor_controller.dart';
 import '../game_result_screen.dart';
@@ -20,6 +21,29 @@ import '../game_result_screen.dart';
 // 씬: 가수(무대) + 응원단장(중앙) + 관객(좌우) + 플레이어(하단 중앙)
 // Phase 1: 스프라이트 없이 Canvas 도형으로 구현
 // ============================================================================
+
+// ─── 동작 횟수 — 난이도별 큐 간격 ─────────────────────────────────────────────
+
+const double _trotBpm = 136.0;
+
+/// 난이도별로 팔을 한 번 올리거나 내리는 사이의 박 수.
+/// 1단계 8박(약 3.5초, 곡 전체 약 54번), 2단계 6박, 3단계 이상 4박(약 1.8초).
+/// 3단계 이상은 간격이 같고 판정 허용 범위만 좁아진다.
+int trotBeatsPerMove(int difficulty) => switch (difficulty) {
+      <= 1 => 8,
+      2 => 6,
+      _ => 4,
+    };
+
+/// 정렬된 큐 시각에서 앞 큐와 [trotBeatsPerMove] 박보다 가까운 큐를 버린다.
+List<double> thinTrotCueTimes(List<double> sortedTimes, int difficulty) {
+  final minGap = trotBeatsPerMove(difficulty) * 60.0 / _trotBpm - 0.05;
+  final out = <double>[];
+  for (final t in sortedTimes) {
+    if (out.isEmpty || t >= out.last + minGap) out.add(t);
+  }
+  return out;
+}
 
 // ─── 큐(Cue) — 응원단장의 동작 지시 ────────────────────────────────────────────
 
@@ -234,13 +258,13 @@ class TrotRhythmFlameGame extends FlameGame {
       final jsonStr = await rootBundle.loadString('assets/maps/trot_map_01.json');
       final data = json.decode(jsonStr) as Map<String, dynamic>;
       final raw = data['cues'] as List<dynamic>;
-      final maxTier = config.difficultyLevel.clamp(1, 5); // 난이도=밀도(tier)
+      // 마디·반마디 박(tier 1~2)만 쓰고, 난이도별 간격으로 솎아 동작 횟수를 줄인다.
       final times = <double>[
         for (final c in raw)
-          if (((c['tier'] as num?)?.toInt() ?? 1) <= maxTier)
+          if (((c['tier'] as num?)?.toInt() ?? 1) <= 2)
             (c['time'] as num).toDouble()
       ]..sort();
-      _cues = _buildCues(times);
+      _cues = _buildCues(thinTrotCueTimes(times, config.difficultyLevel));
     } catch (e) {
       debugPrint('Fallback to procedural cues: $e');
       _cues = _buildCues(_fallbackBeatTimes());
@@ -324,10 +348,10 @@ class TrotRhythmFlameGame extends FlameGame {
     return out;
   }
 
-  // 맵 로드 실패 시 폴백: 136 BPM 기반, 난이도로 간격 조절
+  // 맵 로드 실패 시 폴백: 136 BPM 기반, 난이도별 간격
   List<double> _fallbackBeatTimes() {
-    const beat = 60.0 / 136.0;
-    final step = beat * (6 - config.difficultyLevel).clamp(1, 5);
+    const beat = 60.0 / _trotBpm;
+    final step = beat * trotBeatsPerMove(config.difficultyLevel);
     final out = <double>[];
     for (double t = 2.0; t < 190.0; t += step) {
       out.add(double.parse(t.toStringAsFixed(3)));
@@ -862,12 +886,19 @@ class _TrotRhythmGameState extends State<TrotRhythmGame> {
     _isSim = !widget.bluetoothService.isConnected();
     _motor = GameMotorController(bt: widget.bluetoothService);
 
+    // 젝슨이 보내는 텔레메트리(JSON)에서 고른 관절의 각도를 읽는다. 받을 때마다 워치독을 갱신한다.
+    final part = widget.config.bodyPart;
     final stream = _isSim
         ? null
-        : widget.bluetoothService.dataStream
-            .map((s) => double.tryParse(s.trim()))
-            .where((v) => v != null)
-            .map((v) => widget.config.normalizer.normalize(v!));
+        : widget.bluetoothService.telemetryStream
+            .map((frame) {
+              _motor.notifyDataReceived();
+              return frame;
+            })
+            .map((frame) => frame.jointForPart(part))
+            .where((joint) => joint != null && joint.online)
+            .map((joint) => RobotProtocol.toUiDegrees(part, joint!.positionDegrees))
+            .map(widget.config.normalizer.normalize);
 
     _game = TrotRhythmFlameGame(
       inputStream: stream,
@@ -885,18 +916,17 @@ class _TrotRhythmGameState extends State<TrotRhythmGame> {
     );
 
     if (!_isSim) {
-      try {
-        widget.bluetoothService.sendBytes(
-            Uint8List.fromList(utf8.encode('PART:${widget.config.bodyPart}\n')));
-        Future.delayed(const Duration(milliseconds: 100), () {
-          widget.bluetoothService
-              .sendBytes(Uint8List.fromList(utf8.encode('arom\n')));
-        });
-      } catch (e) {
-        debugPrint('Bluetooth Send Error: $e');
-      }
+      unawaited(_startArom());
       _motor.startWatchdog();
     }
+  }
+
+  /// 관절을 고르고 능동 운동(AROM)을 시작한다. 컨트롤러로 보내야 데이터가 끊길 때 워치독이 멈춘다.
+  Future<void> _startArom() async {
+    if (!await _motor.selectJoint(widget.config.bodyPart)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    if (!mounted) return;
+    await _motor.startArom();
   }
 
   @override
