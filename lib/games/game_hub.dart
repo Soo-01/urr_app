@@ -266,6 +266,7 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
   BrunnstromStage _brunnstrom = BrunnstromStage.stage4;
   TugMode _tugMode = TugMode.cycle; // 줄다리기 전용: 힘 생성 방식
   double _resistanceKg = 0; // 오븐 굽기 전용: 치료사가 고르는 저항(kg)
+  ShieldMode _shieldMode = ShieldMode.arom; // 방패 막기 전용: 부딪힐 때 버티기 여부
   CognitiveLevel _cognitive = CognitiveLevel.rich;
   String? _neglect;
   late String _joint;
@@ -362,7 +363,10 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                         selected: _brunnstrom == s,
                         onSelected: (_) => setState(() {
                           _brunnstrom = s;
-                          if (s.level < 4) _resistanceKg = 0;
+                          if (s.level < 4) {
+                            _resistanceKg = 0;
+                            _shieldMode = ShieldMode.arom;
+                          }
                         }),
                       ))
                   .toList()),
@@ -399,6 +403,52 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
                       : 'Hold a flexed posture to resist; relax and you get dragged off.'),
               style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
             ),
+            const SizedBox(height: 20),
+          ],
+          // 방패 막기 전용: 부딪힐 때 버티기 (Brunnstrom 4단계 이상에서만)
+          if (widget.gameId == 'shield_guard') ...[
+            Text(isKoreanLocale(loc) ? '방패 막기 방식' : 'Shield mode',
+                style: const TextStyle(
+                    fontSize: 16, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, children: [
+              ChoiceChip(
+                label: Text(isKoreanLocale(loc) ? '움직여 막기' : 'Move to block'),
+                selected: _shieldMode == ShieldMode.arom,
+                onSelected: (_) =>
+                    setState(() => _shieldMode = ShieldMode.arom),
+              ),
+              ChoiceChip(
+                label: Text(isKoreanLocale(loc)
+                    ? '부딪히면 버티기 (등척성)'
+                    : 'Hold on impact (isometric)'),
+                selected: _shieldMode == ShieldMode.aromIsometric,
+                onSelected: _brunnstrom.level >= 4
+                    ? (_) =>
+                        setState(() => _shieldMode = ShieldMode.aromIsometric)
+                    : null,
+              ),
+            ]),
+            const SizedBox(height: 8),
+            Text(
+              isKoreanLocale(loc)
+                  ? (_shieldMode == ShieldMode.arom
+                      ? '팔을 움직여 방패를 화살 높이에 맞추고 유지합니다. 로봇은 힘을 주지 않습니다.'
+                      : '화살이 부딪히면 로봇이 그 자리에서 팔을 붙잡습니다. 화살 반대 방향으로 힘을 주어 버팁니다.')
+                  : (_shieldMode == ShieldMode.arom
+                      ? 'Move the arm to line the shield up with the arrow. The robot applies no force.'
+                      : 'On impact the robot holds the arm in place. Push against the arrow to hold.'),
+              style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+            ),
+            if (_brunnstrom.level < 4) ...[
+              const SizedBox(height: 4),
+              Text(
+                isKoreanLocale(loc)
+                    ? '버티기는 Brunnstrom 4단계 이상에서만 쓸 수 있습니다.'
+                    : 'Hold mode is available from Brunnstrom stage 4.',
+                style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+              ),
+            ],
             const SizedBox(height: 20),
           ],
           // 오븐 굽기 전용: 저항 (Brunnstrom 4단계 이상에서만)
@@ -680,7 +730,9 @@ class _GameSetupScreenState extends State<_GameSetupScreen> {
             bluetoothService: widget.bluetoothService, config: config);
       case 'shield_guard':
         screen = ShieldGuardGame(
-            bluetoothService: widget.bluetoothService, config: config);
+            bluetoothService: widget.bluetoothService,
+            config: config,
+            mode: _shieldMode);
       case 'safe_cracker':
         screen = SafeCrackerGame(
             bluetoothService: widget.bluetoothService, config: config);

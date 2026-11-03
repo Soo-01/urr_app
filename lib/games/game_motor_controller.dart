@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import '../bluetooth.dart';
 import '../robot_protocol.dart';
 
@@ -80,10 +80,108 @@ class GameMotorController {
     return _send('${RobotProtocol.arom}\n');
   }
 
+  /// 호밍 없이 지금 각도에서 AROM을 다시 시작한다 (`arom,here`).
+  Future<bool> resumeAromInPlace() async {
+    _currentMode = 'arom';
+    _motorActive = true;
+    return _send('${RobotProtocol.aromHere}\n');
+  }
+
+  /// 호밍 없이 지금 자리에서 버티기를 시작한다 (`isometric,<유지초>`).
+  /// 관절은 이미 선택되어 있어야 한다(PART는 보내지 않는다).
+  Future<bool> startIsometricInPlace(double holdSeconds) async {
+    holdSeconds = holdSeconds.clamp(1.0, maxIsometricHoldTime);
+    _currentMode = 'isometric';
+    _motorActive = true;
+    return _send(
+        '${RobotProtocol.isometricInPlace(holdSeconds: holdSeconds)}\n');
+  }
+
+  // ─── 호밍 ───
+
+  Completer<bool>? _homing;
+
+  /// 모드 명령 직후 펌웨어가 하는 호밍(모든 관절을 시작자세로 이동)이 끝날 때까지 기다린다.
+  /// 최근 [settle] 동안의 프레임이 [RobotTelemetryFrame.isStillAtStartPosture]이면
+  /// (모든 관절이 시작자세 근처에서 멈춰 있으면) 끝난 것으로 본다.
+  /// [timeout] 안에 못 끝나거나, 그사이 비상정지·dispose가 되면 false.
+  /// [onAngle]에는 선택 관절의 현재 각도(UI 기준 도)를 넘긴다.
+  Future<bool> waitForStartPosture(
+    String part, {
+    Duration timeout = const Duration(seconds: 30),
+    Duration settle = const Duration(seconds: 1),
+    void Function(double uiDegrees)? onAngle,
+  }) async {
+    final done = Completer<bool>();
+    _homing = done;
+    final window = <RobotTelemetryFrame>[];
+    final sub = bt.telemetryStream.listen((frame) {
+      notifyDataReceived();
+      final joint = frame.jointForPart(part);
+      if (joint != null && joint.online) {
+        onAngle?.call(RobotProtocol.toUiDegrees(part, joint.positionDegrees));
+      }
+      if (!frame.isNearStartPosture(part)) {
+        window.clear();
+        return;
+      }
+      window.add(frame);
+      // settle보다 오래된 프레임은 버리되, 구간 길이를 잴 수 있게 맨 앞 하나는 settle 경계 밖에 남긴다.
+      while (window.length > 1 &&
+          frame.receivedAt.difference(window[1].receivedAt) >= settle) {
+        window.removeAt(0);
+      }
+      final spanOk = frame.receivedAt.difference(window.first.receivedAt) >= settle;
+      if (spanOk &&
+          RobotTelemetryFrame.isStillAtStartPosture(window, part) &&
+          !done.isCompleted) {
+        done.complete(true);
+      }
+    });
+    final timer = Timer(timeout, () {
+      if (!done.isCompleted) done.complete(false);
+    });
+
+    final ok = await done.future;
+    timer.cancel();
+    await sub.cancel();
+    if (identical(_homing, done)) _homing = null;
+    debugPrint(ok
+        ? '[MOTOR] 호밍 완료: $part'
+        : '[MOTOR] 호밍 실패 (${timeout.inSeconds}s 안에 시작자세 도착 못 함 또는 중단): $part');
+    return ok;
+  }
+
+  /// 게임이 끝난 뒤 팔을 시작자세로 되돌리고 그 자리에 고정한다.
+  /// `PART` → `arom`(펌웨어가 시작자세로 옮김) → 도착 확인 → `stop`.
+  /// 시간 안에 못 가거나 비상정지로 중단되면 false. 어느 경우든 마지막에 고정한다.
+  Future<bool> returnToStartPosture(
+    String part, {
+    Duration timeout = const Duration(seconds: 30),
+    void Function(double uiDegrees)? onAngle,
+  }) async {
+    var ok = false;
+    if (await selectJoint(part)) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (await startArom()) {
+        ok = await waitForStartPosture(part, timeout: timeout, onAngle: onAngle);
+      }
+    }
+    await safeStop();
+    debugPrint('[MOTOR] 게임 종료 후 시작자세 복귀: ${ok ? '완료' : '실패'}');
+    return ok;
+  }
+
+  void _abortHoming() {
+    final homing = _homing;
+    if (homing != null && !homing.isCompleted) homing.complete(false);
+  }
+
   // ─── 정지 ───
 
   /// 긴급 정지 — 어떤 상황에서든 즉시 실행
   Future<bool> emergencyStop() async {
+    _abortHoming();
     _motorActive = false;
     _currentMode = '';
     stopWatchdog();
@@ -92,6 +190,7 @@ class GameMotorController {
 
   /// 현재 모드에 맞는 안전 정지
   Future<bool> safeStop() async {
+    _abortHoming();
     bool result;
     switch (_currentMode) {
       case 'isometric':
@@ -115,6 +214,7 @@ class GameMotorController {
     _watchdog?.cancel();
     _watchdog = Timer.periodic(const Duration(milliseconds: 500), (_) {
       if (!bt.isConnected()) {
+        debugPrint('[MOTOR] 워치독 비상정지: 블루투스 끊김');
         emergencyStop();
         return;
       }
@@ -122,6 +222,7 @@ class GameMotorController {
         final elapsed =
             DateTime.now().difference(_lastDataReceived!).inMilliseconds;
         if (elapsed > watchdogTimeoutMs) {
+          debugPrint('[MOTOR] 워치독 비상정지: 데이터 $elapsed ms 동안 없음');
           emergencyStop();
         }
       }
@@ -150,11 +251,17 @@ class GameMotorController {
   // ─── 내부 ───
 
   Future<bool> _send(String cmd) async {
-    if (!bt.isConnected()) return false;
-    return bt.sendBytes(Uint8List.fromList(utf8.encode(cmd)));
+    if (!bt.isConnected()) {
+      debugPrint('[MOTOR TX] skipped (Bluetooth disconnected): ${cmd.trim()}');
+      return false;
+    }
+    final ok = await bt.sendBytes(Uint8List.fromList(utf8.encode(cmd)));
+    debugPrint('[MOTOR TX] ${ok ? 'sent' : 'failed'}: ${cmd.trim()}');
+    return ok;
   }
 
   void dispose() {
+    _abortHoming();
     stopWatchdog();
   }
 }

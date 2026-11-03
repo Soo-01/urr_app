@@ -13,6 +13,7 @@ import '../../robot_protocol.dart';
 import '../game_base.dart';
 import '../game_motor_controller.dart';
 import '../game_result_screen.dart';
+import '../homing_overlay.dart';
 
 // ============================================================================
 // [E4] 트로트 콘서트 응원 게임 (Trot Concert Cheer)
@@ -159,6 +160,9 @@ class TrotRhythmFlameGame extends FlameGame {
   bool _isCountingDown = true;
   double _countdown = 3.0;
 
+  /// true인 동안 카운트다운을 시작하지 않는다. 실기기에서 호밍이 끝날 때까지 쓴다.
+  bool holdCountdown;
+
   // 피버 모드
   bool get _isFever => _combo >= 10;
 
@@ -246,6 +250,7 @@ class TrotRhythmFlameGame extends FlameGame {
     required this.inputStream,
     required this.config,
     required this.onGameEnd,
+    this.holdCountdown = false,
   });
 
   @override
@@ -371,6 +376,7 @@ class TrotRhythmFlameGame extends FlameGame {
     // 카운트다운
     if (_isCountingDown) {
       _globalTimer += dt; // 배경은 살아있게
+      if (holdCountdown) return;
       _countdown -= dt;
       if (_countdown <= 0) {
         _isCountingDown = false;
@@ -523,7 +529,7 @@ class TrotRhythmFlameGame extends FlameGame {
     _renderPlayer(canvas);
     _renderHUD(canvas);
     if (_judgmentAlpha > 0) _renderJudgment(canvas);
-    if (_isCountingDown) _renderCountdown(canvas);
+    if (_isCountingDown && !holdCountdown) _renderCountdown(canvas);
   }
 
   // 피버 배경 펄스
@@ -879,6 +885,7 @@ class _TrotRhythmGameState extends State<TrotRhythmGame> {
   late GameMotorController _motor;
   double _simAngle = 0.5;
   bool _isSim = false;
+  final ValueNotifier<HomingStatus?> _homing = ValueNotifier(null);
 
   @override
   void initState() {
@@ -903,16 +910,8 @@ class _TrotRhythmGameState extends State<TrotRhythmGame> {
     _game = TrotRhythmFlameGame(
       inputStream: stream,
       config: widget.config,
-      onGameEnd: (r) {
-        _motor.safeStop();
-        _motor.dispose();
-        if (mounted) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (_) => GameResultScreen(result: r)),
-          );
-        }
-      },
+      holdCountdown: !_isSim,
+      onGameEnd: (r) => unawaited(_finishGame(r)),
     );
 
     if (!_isSim) {
@@ -921,28 +920,81 @@ class _TrotRhythmGameState extends State<TrotRhythmGame> {
     }
   }
 
+  /// 게임이 끝나면 팔을 시작자세로 되돌린 뒤 결과 화면으로 간다.
+  Future<void> _finishGame(GameResult r) async {
+    if (!_isSim && widget.bluetoothService.isConnected()) {
+      const title = '시작자세로 돌아가는 중입니다';
+      _homing.value = const HomingStatus(title: title);
+      await _motor.returnToStartPosture(widget.config.bodyPart, onAngle: (deg) {
+        if (mounted) _homing.value = HomingStatus(title: title, angleDegrees: deg);
+      });
+    } else {
+      await _motor.safeStop();
+    }
+    _motor.dispose();
+    if (mounted) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => GameResultScreen(result: r)),
+      );
+    }
+  }
+
   /// 관절을 고르고 능동 운동(AROM)을 시작한다. 컨트롤러로 보내야 데이터가 끊길 때 워치독이 멈춘다.
+  /// 펌웨어가 팔을 시작자세로 옮기는 호밍이 끝나면 카운트다운을 시작한다.
   Future<void> _startArom() async {
-    if (!await _motor.selectJoint(widget.config.bodyPart)) return;
+    final part = widget.config.bodyPart;
+    _homing.value = const HomingStatus();
+    if (!await _motor.selectJoint(part)) return _homingFailed('관절 선택 명령을 보내지 못했습니다');
     await Future<void>.delayed(const Duration(milliseconds: 100));
     if (!mounted) return;
-    await _motor.startArom();
+    if (!await _motor.startArom()) return _homingFailed('운동 시작 명령을 보내지 못했습니다');
+    final ok = await _motor.waitForStartPosture(part, onAngle: (deg) {
+      if (mounted) _homing.value = HomingStatus(angleDegrees: deg);
+    });
+    if (!mounted) return;
+    if (!ok) {
+      await _motor.safeStop();
+      return _homingFailed('30초 안에 도착하지 않았습니다. 로봇 상태를 확인한 뒤 다시 시작하세요.');
+    }
+    _homing.value = null;
+    _game.holdCountdown = false;
+  }
+
+  void _homingFailed(String reason) {
+    if (mounted) _homing.value = HomingStatus(failure: reason);
+  }
+
+  double get _homingTargetDegrees {
+    final part = widget.config.bodyPart;
+    final id = RobotProtocol.jointIds[part] ?? 0;
+    return RobotProtocol.toUiDegrees(part, RobotProtocol.startPostureDegrees(part)[id]);
   }
 
   @override
   void dispose() {
     _motor.safeStop();
     _motor.dispose();
+    _homing.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Column(children: [
-        Expanded(child: GameWidget(game: _game)),
-        if (_isSim) _buildSimControls(),
-        _buildControlBar(),
+      body: Stack(children: [
+        Column(children: [
+          Expanded(child: GameWidget(game: _game)),
+          if (_isSim) _buildSimControls(),
+          _buildControlBar(),
+        ]),
+        Positioned.fill(
+          child: HomingOverlay(
+            status: _homing,
+            targetDegrees: _homingTargetDegrees,
+            onExit: () => Navigator.pop(context),
+          ),
+        ),
       ]),
     );
   }

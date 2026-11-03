@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:async' as async show Timer;
 import 'dart:math';
 import 'dart:ui' as ui;
 import 'package:flame/components.dart';
@@ -13,6 +14,8 @@ import '../../robot_protocol.dart';
 import '../game_base.dart';
 import '../game_motor_controller.dart';
 import '../game_result_screen.dart';
+import '../homing_overlay.dart';
+import '../shield_iso_hold.dart';
 
 // ============================================================================
 // [S3] 방패 막기 (Shield Guard)
@@ -28,7 +31,9 @@ class _ArrowData {
   double x;
   final double y; // 화살 고정 Y (목표 높이)
   final double speed;
-  final bool isDown; // true = ↓ 굽힘저항, false = ↑ 폄저항
+  /// true = 위에서 누르는 화살 → 환자는 위로(굽힘) 힘을 준다. 화면 표시는 ↑.
+  /// false = 아래에서 미는 화살 → 환자는 아래로(폄) 힘을 준다. 화면 표시는 ↓.
+  final bool isDown;
   _ArrowPhase phase;
   bool hitSoundPlayed = false; // 타격음 선재생 플래그
 
@@ -58,6 +63,13 @@ class _Particle {
   });
 }
 
+// ── 방식 ────────────────────────────────────────────────────────────────────
+
+/// arom: 방패를 화살 높이에 맞추고 위치를 유지한다 (로봇 힘 없음).
+/// aromIsometric: 방패를 맞추는 것은 같고, 화살이 부딪히면 로봇이 그 자리에서 팔을 붙잡고
+///   환자가 화살 반대 방향으로 힘을 준다 (`isometric,<유지초>` → `stop` → `arom,here`).
+enum ShieldMode { arom, aromIsometric }
+
 // ── FlameGame 본체 ─────────────────────────────────────────────────────────
 
 class ShieldGuardFlameGame extends FlameGame {
@@ -65,6 +77,17 @@ class ShieldGuardFlameGame extends FlameGame {
   final GameConfig config;
   final void Function(GameResult) onGameEnd;
   final bool startPaused;
+
+  /// true면 부딪힌 뒤의 성공·실패를 위치가 아니라 바깥(래퍼)이 정한다.
+  /// 버티는 동안 다른 화살은 멈추고 새 화살도 나오지 않는다.
+  final bool externalHold;
+
+  /// [externalHold]일 때 화살이 방패에 꽂히는 순간 부른다. isDown: 위에서 누르는 화살인가.
+  void Function(bool isDown)? onExternalHoldStart;
+
+  /// [externalHold]일 때 래퍼가 채운다. 0~1 진행률, 화살 반대 방향 힘 ÷ 기준.
+  double externalProgress = 0;
+  double externalEffort = 0;
 
   StreamSubscription<double>? _sub;
   double currentPosition = 0.5;
@@ -180,7 +203,12 @@ class ShieldGuardFlameGame extends FlameGame {
     required this.config,
     required this.onGameEnd,
     this.startPaused = false,
+    this.externalHold = false,
+    this.onExternalHoldStart,
   });
+
+  bool get hasEnded => _hasEnded;
+  bool get isHolding => _holdingArrow != null;
 
   @override
   Color backgroundColor() => const Color(0xFF0D1117);
@@ -287,8 +315,10 @@ class ShieldGuardFlameGame extends FlameGame {
       return;
     }
 
-    _updateArrows(dt);
-    _updateHold(dt);
+    // 바깥 판정으로 버티는 동안에는 다른 화살을 멈추고 새 화살도 내지 않는다.
+    final externalHolding = externalHold && _holdingArrow != null;
+    if (!externalHolding) _updateArrows(dt);
+    if (!externalHold) _updateHold(dt);
     _checkCollision();
     if (_hitFlash > 0) _hitFlash -= dt;
     _updateParticles(dt);
@@ -297,12 +327,36 @@ class ShieldGuardFlameGame extends FlameGame {
     }
     if (_shakeTimer > 0) _shakeTimer = (_shakeTimer - dt).clamp(0.0, 1.0);
 
+    if (externalHolding) return;
     _spawnTimer += dt;
     if (_spawnTimer >= _spawnInterval) {
       _spawnTimer = 0;
       _spawnArrow();
     }
   }
+
+  /// [externalHold]일 때 래퍼가 버티기 결과를 알려 준다.
+  void finishExternalHold({required bool success}) {
+    final holding = _holdingArrow;
+    if (holding == null || _hasEnded) return;
+    final shieldY = size.y * 0.1 + (1.0 - currentPosition) * size.y * 0.8;
+    holding.phase = _ArrowPhase.done;
+    _holdingArrow = null;
+    _holdTimer = 0;
+    externalProgress = 0;
+    externalEffort = 0;
+    if (success) {
+      score += 10;
+      _blockedCount++;
+      _sfx('100-CC0-SFX/bell_01.ogg');
+      _spawnSuccessParticles(size.x * 0.15, shieldY);
+      if (_blockedCount >= _clearTarget) endGame();
+    } else {
+      _spawnDamageParticles(size.x * 0.15, shieldY);
+      _applyDamage();
+    }
+  }
+
 
   void _updateArrows(double dt) {
     for (final arrow in _arrows) {
@@ -360,6 +414,12 @@ class ShieldGuardFlameGame extends FlameGame {
         if (!arrow.hitSoundPlayed) {
           arrow.hitSoundPlayed = true;
           _sfx('100-CC0-SFX/slam_03.ogg'); // 선재생 못한 경우 fallback
+        }
+        if (externalHold) {
+          externalProgress = 0;
+          externalEffort = 0;
+          onExternalHoldStart?.call(arrow.isDown);
+          return; // 한 번에 하나만 버틴다
         }
       } else if (arrow.x <= shieldX - 35) {
         // 방패를 완전히 지나침 → 피해
@@ -496,10 +556,11 @@ class ShieldGuardFlameGame extends FlameGame {
     }
     // 방패
     _drawShield(canvas);
-    // 꽂힌 화살 (방패 앞)
+    // 꽂힌 화살 (방패 앞). 방향은 문구("↑ 위로 밀어!" 등)로만 보여 주고 표시는 그리지 않는다.
     for (final arrow in _arrows) {
-      if (arrow.phase == _ArrowPhase.holding)
-        _drawArrow(canvas, arrow, xOffset: _shakeOffset);
+      if (arrow.phase == _ArrowPhase.holding) {
+        _drawArrow(canvas, arrow, xOffset: _shakeOffset, showIndicator: false);
+      }
     }
 
     if (_holdingArrow != null) {
@@ -518,7 +579,8 @@ class ShieldGuardFlameGame extends FlameGame {
     _drawHud(canvas);
   }
 
-  void _drawArrow(Canvas canvas, _ArrowData arrow, {double xOffset = 0}) {
+  void _drawArrow(Canvas canvas, _ArrowData arrow,
+      {double xOffset = 0, bool showIndicator = true}) {
     final cx = arrow.x + xOffset;
     final cy = arrow.y;
     const arrowW = 260.0;
@@ -533,7 +595,11 @@ class ShieldGuardFlameGame extends FlameGame {
     canvas.drawImageRect(_arrowImg, _arrowSrc, shadowDst, _paintShadow);
     canvas.drawImageRect(_arrowImg, _arrowSrc, arrowDst, _paintPlain);
 
-    // ↓↑ 방향 인디케이터 스프라이트 (화살 위쪽, 검정 원 배경으로 가시성 확보)
+    if (!showIndicator) return;
+
+    // 방향 인디케이터 (화살 위쪽, 검정 원 배경으로 가시성 확보).
+    // **환자가 힘을 줘야 하는 방향**을 가리킨다: 위에서 누르는 화살(isDown)이면 ↑, 아니면 ↓.
+    // indicator.png는 아래(↓)를 가리키는 그림이므로 isDown일 때 뒤집는다.
     final indY = cy - arrowH / 2 - indicatorSize / 2 - 8;
     final indDst = Rect.fromCenter(
         center: Offset(cx, indY), width: indicatorSize, height: indicatorSize);
@@ -541,7 +607,7 @@ class ShieldGuardFlameGame extends FlameGame {
     canvas.drawCircle(Offset(cx, indY), indicatorSize / 2 + 6, _paintIndBg);
 
     canvas.save();
-    if (!arrow.isDown) {
+    if (arrow.isDown) {
       canvas.translate(cx, indY);
       canvas.scale(1, -1);
       canvas.translate(-cx, -indY);
@@ -583,7 +649,9 @@ class ShieldGuardFlameGame extends FlameGame {
     final shieldY = h * 0.1 + (1.0 - currentPosition) * h * 0.8;
 
     final ringRadius = _shieldW * 0.7;
-    final progress = (_holdTimer / _holdRequired).clamp(0.0, 1.0);
+    final progress = externalHold
+        ? externalProgress.clamp(0.0, 1.0)
+        : (_holdTimer / _holdRequired).clamp(0.0, 1.0);
 
     // 배경 링
     canvas.drawCircle(Offset(shieldX, shieldY), ringRadius, _paintRingBg);
@@ -598,10 +666,33 @@ class ShieldGuardFlameGame extends FlameGame {
     );
 
     // 저항 방향 힌트 (화살 반대 방향)
-    final hint = holding.isDown ? '↑ 버텨!' : '↓ 버텨!';
+    final hint = externalHold
+        ? (holding.isDown ? '↑ 위로 밀어!' : '↓ 아래로 눌러!')
+        : (holding.isDown ? '↑ 버텨!' : '↓ 버텨!');
     _tpHoldHint.render(
         canvas, hint, Vector2(shieldX, shieldY - ringRadius - 24),
         anchor: Anchor.center);
+
+    if (externalHold) _drawEffortGauge(canvas, shieldX + ringRadius + 30, shieldY);
+  }
+
+  /// 버티기 힘 막대: 아래가 0, 가운데 노란 선이 판정 기준(1.0), 위가 2배.
+  void _drawEffortGauge(Canvas canvas, double x, double cy) {
+    const h = 200.0, w = 22.0;
+    final top = (cy - h / 2).clamp(10.0, size.y - h - 10);
+    canvas.drawRRect(
+        RRect.fromRectAndRadius(
+            Rect.fromLTWH(x, top, w, h), const Radius.circular(6)),
+        _paintIndBg);
+    final e = externalEffort.clamp(0.0, 2.0);
+    final barH = h * e / 2;
+    canvas.drawRect(
+        Rect.fromLTWH(x + 3, top + h - barH, w - 6, barH),
+        Paint()..color = e >= 1.0 ? Colors.cyanAccent : Colors.white70);
+    canvas.drawLine(Offset(x - 6, top + h / 2), Offset(x + w + 6, top + h / 2),
+        Paint()
+          ..color = Colors.amber
+          ..strokeWidth = 3);
   }
 
   void _drawScore(Canvas canvas) {
@@ -693,14 +784,21 @@ class ShieldGuardFlameGame extends FlameGame {
 
 // ── Flutter 래퍼 ───────────────────────────────────────────────────────────
 
+/// 부딪히면 버티기의 진행 단계.
+/// starting: 명령을 보내고 펌웨어가 힘주기로 들어가기를 기다림 / holding: 버티는 중 /
+/// releasing: stop → arom,here 보내는 중.
+enum _IsoStage { idle, starting, holding, releasing }
+
 class ShieldGuardGame extends StatefulWidget {
   final BluetoothService bluetoothService;
   final GameConfig config;
+  final ShieldMode mode;
 
   const ShieldGuardGame({
     super.key,
     required this.bluetoothService,
     required this.config,
+    this.mode = ShieldMode.arom,
   });
 
   @override
@@ -712,6 +810,25 @@ class _ShieldGuardGameState extends State<ShieldGuardGame> {
   late GameMotorController _motor;
   double _simValue = 0.5;
   bool _isSim = false;
+  final ValueNotifier<HomingStatus?> _homing = ValueNotifier(null);
+
+  // ── 부딪히면 버티기 (ShieldMode.aromIsometric) ──
+  // 흐름: AROM 중 화살 충돌 → `isometric,<유지초>`(제자리 고정) → 첫 힘주기가 끝나면
+  //   `stop` → `arom,here`(제자리 AROM). 펌웨어는 3회 반복하므로 앱이 첫 회에서 끊는다.
+  bool get _isIso => widget.mode == ShieldMode.aromIsometric;
+
+  /// 비상정지 버튼으로 끝났는가. 이때는 게임이 끝나도 팔을 시작자세로 옮기지 않는다.
+  bool _emergency = false;
+  _IsoStage _isoStage = _IsoStage.idle;
+  ShieldIsoHoldJudge? _isoJudge;
+  StreamSubscription<RobotTelemetryFrame>? _isoSub;
+  async.Timer? _isoTimer;
+  DateTime _isoLastLog = DateTime.fromMillisecondsSinceEpoch(0);
+  double _isoSimStart = 0.5; // 시뮬레이터: 버티기 시작 순간의 슬라이더 값
+  double get _isoHoldSeconds =>
+      shieldIsoHoldSeconds(widget.config.difficultyLevel);
+  double get _isoThresholdNm =>
+      shieldIsoThresholdNm(widget.config.difficultyLevel);
 
   @override
   void initState() {
@@ -737,66 +854,207 @@ class _ShieldGuardGameState extends State<ShieldGuardGame> {
       inputStream: stream,
       config: widget.config,
       startPaused: !_isSim,
-      onGameEnd: (r) {
-        _motor.safeStop();
-        _motor.dispose();
-        if (mounted) {
-          Navigator.pushReplacement(
-            context,
-            MaterialPageRoute(builder: (_) => GameResultScreen(result: r)),
-          );
-        }
-      },
+      externalHold: _isIso,
+      onExternalHoldStart: _isIso ? _onIsoHoldStart : null,
+      onGameEnd: (r) => unawaited(_finishGame(r)),
     );
 
+    if (_isIso && !_isSim) {
+      _isoSub = widget.bluetoothService.telemetryStream.listen(_onIsoFrame);
+    }
     if (!_isSim) {
-      unawaited(_moveToRomMidpointAndStart());
+      unawaited(_startAromAndRun());
       _motor.startWatchdog();
     }
   }
 
-  Future<void> _moveToRomMidpointAndStart() async {
-    final part = widget.config.bodyPart;
-    final midpoint = (widget.config.normalizer.minAngle +
-            widget.config.normalizer.maxAngle) /
-        2.0;
-
-    // Only the selected joint is changed from the standard measurement/
-    // exercise start posture; all other joints remain at that posture.
-    if (!await _motor.selectJoint(part)) return;
-    if (!await _motor.startIsometric(midpoint, 1.5)) return;
-    try {
-      await widget.bluetoothService.telemetryStream
-          .map((frame) {
-            _motor.notifyDataReceived();
-            return frame;
-          })
-          .map((frame) => frame.jointForPart(part))
-          .where((joint) => joint != null && joint.online)
-          .map((joint) =>
-              RobotProtocol.toUiDegrees(part, joint!.positionDegrees))
-          .firstWhere((angle) => (angle - midpoint).abs() <= 2.0)
-          .timeout(const Duration(seconds: 15));
-    } on TimeoutException {
+  /// 게임이 끝나면(시간 종료, 목표 달성, 게임오버, 정지 버튼) 팔을 시작자세로 되돌린 뒤
+  /// 결과 화면으로 간다. 비상정지로 끝났으면 팔을 움직이지 않는다.
+  Future<void> _finishGame(GameResult r) async {
+    _stopIso();
+    if (!_isSim && !_emergency && widget.bluetoothService.isConnected()) {
+      const title = '시작자세로 돌아가는 중입니다';
+      _homing.value = const HomingStatus(title: title);
+      await _motor.returnToStartPosture(widget.config.bodyPart, onAngle: (deg) {
+        if (mounted) _homing.value = HomingStatus(title: title, angleDegrees: deg);
+      });
+    } else {
       await _motor.safeStop();
-      return;
     }
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    if (!mounted) return;
+    _motor.dispose();
+    if (mounted) {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => GameResultScreen(result: r)),
+      );
+    }
+  }
+
+  // ── 부딪히면 버티기: 실기기·시뮬레이터 공통 ──
+
+  void _onIsoHoldStart(bool isDown) {
+    if (_isoStage != _IsoStage.idle || _game.hasEnded) return;
+    _isoJudge = ShieldIsoHoldJudge(
+      upSign: shieldIsoUpSign(widget.config.bodyPart),
+      pushUp: isDown, // 위에서 누르는 화살이면 위로 밀어야 막는다
+      thresholdNm: _isoThresholdNm,
+      holdSeconds: _isoHoldSeconds,
+    );
+    if (_isSim) return _startIsoSim();
+    unawaited(_startIsoOnRobot());
+  }
+
+  Future<void> _startIsoOnRobot() async {
+    _isoStage = _IsoStage.starting;
+    debugPrint('[SHIELD ISO] hit: hold ${_isoHoldSeconds}s, '
+        'threshold ${_isoThresholdNm}Nm, pushUp ${_isoJudge!.pushUp}');
+    if (!await _motor.startIsometricInPlace(_isoHoldSeconds)) {
+      return _isoFailed('버티기 명령을 보내지 못했습니다.');
+    }
+    // 펌웨어가 힘주기 단계로 들어가는지 본다. 응답이 없으면 구버전 펌웨어일 수 있다.
+    _isoTimer = async.Timer(const Duration(milliseconds: 1500), () {
+      if (_isoStage == _IsoStage.starting) {
+        _isoFailed('제자리 버티기 명령에 응답이 없습니다. '
+            '젯슨 노드와 Portenta 펌웨어가 411a4e7(arom,here) 이후 버전인지 확인하세요.');
+      }
+    });
+  }
+
+  void _onIsoFrame(RobotTelemetryFrame frame) {
+    if (_isoStage == _IsoStage.idle || _isoStage == _IsoStage.releasing) return;
+    final joint = frame.jointForPart(widget.config.bodyPart);
+    final iso = joint?.isometric;
+    if (joint == null || !joint.online || iso == null) return;
+    final now = DateTime.now();
+
+    if (_isoStage == _IsoStage.starting) {
+      if (iso.phase != IsometricPhase.holding) return;
+      _isoTimer?.cancel();
+      _isoStage = _IsoStage.holding;
+      // 안전: 펌웨어 단계가 바뀌지 않아도 유지 시간 + 1초가 지나면 끊는다.
+      _isoTimer = async.Timer(
+          Duration(milliseconds: (_isoHoldSeconds * 1000).round() + 1000),
+          () => _releaseIso());
+      debugPrint('[SHIELD ISO] holding started');
+    }
+
+    if (iso.phase == IsometricPhase.holding) {
+      final judge = _isoJudge!;
+      judge.add(now, joint.measuredTorqueNm);
+      _game.externalProgress = judge.progress;
+      _game.externalEffort = judge.effort;
+      if (now.difference(_isoLastLog).inMilliseconds >= 250) {
+        _isoLastLog = now;
+        debugPrint('[SHIELD ISO] tau ${joint.measuredTorqueNm.toStringAsFixed(2)} Nm, '
+            'base ${judge.baselineNm?.toStringAsFixed(2) ?? '-'}, '
+            'effort ${judge.effort.toStringAsFixed(2)}, '
+            'progress ${judge.progress.toStringAsFixed(2)}');
+      }
+    } else {
+      // 첫 힘주기가 끝났다 (resting / completed / idle).
+      _releaseIso();
+    }
+  }
+
+  /// 첫 힘주기가 끝나면: 판정 → `stop` → `arom,here` (제자리 AROM 재개).
+  Future<void> _releaseIso() async {
+    if (_isoStage == _IsoStage.idle || _isoStage == _IsoStage.releasing) return;
+    _isoStage = _IsoStage.releasing;
+    _isoTimer?.cancel();
+    final success = _isoJudge?.success ?? false;
+    debugPrint('[SHIELD ISO] release: ${success ? 'success' : 'fail'}');
+    _game.finishExternalHold(success: success);
+    if (!_isSim && !_game.hasEnded) {
+      await _motor.safeStop(); // 현재 모드가 isometric이면 isom_stop
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      if (!mounted || _game.hasEnded) return;
+      await _motor.resumeAromInPlace();
+    }
+    _isoStage = _IsoStage.idle;
+  }
+
+  /// 명령 실패·무응답: 팔을 그 자리에 고정하고 게임을 멈춘 뒤 나가기를 안내한다.
+  Future<void> _isoFailed(String reason) async {
+    _isoTimer?.cancel();
+    _isoStage = _IsoStage.releasing;
+    debugPrint('[SHIELD ISO] failed: $reason');
+    _game.isRunning = false;
     await _motor.safeStop();
+    if (mounted) {
+      _homing.value =
+          HomingStatus(failure: reason, title: '버티기를 시작하지 못했습니다');
+    }
+  }
+
+  void _stopIso() {
+    _isoTimer?.cancel();
+    _isoSub?.cancel();
+    _isoSub = null;
+  }
+
+  // 시뮬레이터: 버티는 동안 슬라이더를 위로 올리면 "위로 미는 힘"이다.
+  void _startIsoSim() {
+    _isoStage = _IsoStage.holding;
+    _isoSimStart = _simValue;
+    final upSign = shieldIsoUpSign(widget.config.bodyPart);
+    final end = DateTime.now()
+        .add(Duration(milliseconds: (_isoHoldSeconds * 1000).round()));
+    _isoTimer = async.Timer.periodic(const Duration(milliseconds: 50), (t) {
+      final now = DateTime.now();
+      if (_game.hasEnded) return t.cancel();
+      // 슬라이더 변화 0.25 = 판정 기준 1배
+      final upNm = (_simValue - _isoSimStart) * 4 * _isoThresholdNm;
+      final judge = _isoJudge!;
+      judge.add(now, upNm * upSign);
+      _game.externalProgress = judge.progress;
+      _game.externalEffort = judge.effort;
+      if (now.isAfter(end)) {
+        t.cancel();
+        _releaseIso();
+      }
+    });
+  }
+
+  /// 관절을 고르고 능동 운동(AROM)을 시작한 뒤, 펌웨어가 팔을 시작자세로 옮기는 호밍이
+  /// 끝나면 게임을 돌린다. 호밍 중에는 화살이 나오지 않는다.
+  /// 예전에는 isometric으로 ROM 가운데까지 옮긴 뒤 시작했지만, 15초 안에 도착하지 못하면
+  /// 게임이 시작되지 않았고, 도착해도 이어지는 AROM이 시작자세로 되돌렸다.
+  Future<void> _startAromAndRun() async {
+    final part = widget.config.bodyPart;
+    _homing.value = const HomingStatus();
+    if (!await _motor.selectJoint(part)) return _homingFailed('관절 선택 명령을 보내지 못했습니다');
     await Future<void>.delayed(const Duration(milliseconds: 100));
     if (!mounted) return;
-    if (!await _motor.selectJoint(part)) return;
-    if (!await _motor.startArom()) return;
+    if (!await _motor.startArom()) return _homingFailed('운동 시작 명령을 보내지 못했습니다');
+    final ok = await _motor.waitForStartPosture(part, onAngle: (deg) {
+      if (mounted) _homing.value = HomingStatus(angleDegrees: deg);
+    });
     if (!mounted) return;
+    if (!ok) {
+      await _motor.safeStop();
+      return _homingFailed('30초 안에 도착하지 않았습니다. 로봇 상태를 확인한 뒤 다시 시작하세요.');
+    }
+    _homing.value = null;
     _game.isRunning = true;
+  }
+
+  void _homingFailed(String reason) {
+    if (mounted) _homing.value = HomingStatus(failure: reason);
   }
 
   @override
   void dispose() {
+    _stopIso();
     _motor.safeStop();
     _motor.dispose();
+    _homing.dispose();
     super.dispose();
+  }
+
+  double get _homingTargetDegrees {
+    final part = widget.config.bodyPart;
+    final id = RobotProtocol.jointIds[part] ?? 0;
+    return RobotProtocol.toUiDegrees(part, RobotProtocol.startPostureDegrees(part)[id]);
   }
 
   @override
@@ -809,12 +1067,21 @@ class _ShieldGuardGameState extends State<ShieldGuardGame> {
           if (_isSim) _buildSlider(),
           _buildControlBar(loc),
         ]),
+        // 비상정지 버튼은 호밍 화면 위에 있어야 한다 (아래 Positioned가 나중에 그려진다).
+        Positioned.fill(
+          child: HomingOverlay(
+            status: _homing,
+            targetDegrees: _homingTargetDegrees,
+            onExit: () => Navigator.pop(context),
+          ),
+        ),
         Positioned(
           right: 16,
           bottom: 80,
           child: FloatingActionButton(
             backgroundColor: Colors.red,
             onPressed: () {
+              _emergency = true;
               _motor.emergencyStop();
               _game.endGame();
             },
@@ -844,7 +1111,8 @@ class _ShieldGuardGameState extends State<ShieldGuardGame> {
               value: _simValue,
               onChanged: (v) {
                 setState(() => _simValue = v);
-                _game.setSimPosition(v);
+                // 버티는 동안 팔은 고정되어 있고, 슬라이더는 힘을 뜻한다.
+                if (_isoStage == _IsoStage.idle) _game.setSimPosition(v);
               },
             ),
           ),
@@ -864,7 +1132,13 @@ class _ShieldGuardGameState extends State<ShieldGuardGame> {
             backgroundColor: Colors.white12,
             foregroundColor: Colors.white,
           ),
-          onPressed: () => _game.isRunning = !_game.isRunning,
+          // 호밍 중에는 누르지 못하게 한다 (누르면 호밍이 끝나기 전에 게임이 시작된다).
+          // 버티는 중에도 누르지 못하게 한다 (로봇은 고정 상태로 남는다).
+          onPressed: () {
+            if (_homing.value == null && _isoStage == _IsoStage.idle) {
+              _game.isRunning = !_game.isRunning;
+            }
+          },
           icon: const Icon(Icons.pause),
           label: Text(loc.pauseGame),
         ),
@@ -874,10 +1148,8 @@ class _ShieldGuardGameState extends State<ShieldGuardGame> {
             foregroundColor: Colors.redAccent,
             side: const BorderSide(color: Colors.redAccent),
           ),
-          onPressed: () {
-            _motor.safeStop();
-            _game.endGame();
-          },
+          // 정지 = 게임을 끝내고 시작자세로 복귀 (_finishGame). 즉시 멈춤은 비상정지 버튼.
+          onPressed: () => _game.endGame(),
           icon: const Icon(Icons.stop),
           label: Text(loc.stop),
         ),

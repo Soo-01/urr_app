@@ -74,6 +74,7 @@ class BluetoothService {
     // });
 
     _onDisconnectedCb = onDisconnected;
+    _rxSince = DateTime.now();
     initializeStream();
     debugPrint('Connected to ${device.name}');
   }
@@ -185,6 +186,45 @@ class BluetoothService {
     _bluetooth.cancelDiscovery();
   }
 
+  // 디버그 빌드에서만: 받은 데이터를 1초마다 한 줄로 요약해 로그에 남긴다 (실기기 점검용).
+  // 데이터가 끊기면 이 줄도 끊기므로, 로그만 보고 수신 상태를 판단할 수 있다.
+  int _rxLines = 0;
+  int _rxFrames = 0;
+  String? _rxLastUnparsed;
+  RobotTelemetryFrame? _rxLastFrame;
+  DateTime _rxSince = DateTime.now();
+
+  void _logReceived(String line, RobotTelemetryFrame? frame) {
+    if (!kDebugMode) return;
+    _rxLines++;
+    if (frame != null) {
+      _rxFrames++;
+      _rxLastFrame = frame;
+    } else {
+      _rxLastUnparsed = line;
+    }
+    final now = DateTime.now();
+    final elapsedMs = now.difference(_rxSince).inMilliseconds;
+    if (elapsedMs < 1000) return;
+
+    final joints = _rxLastFrame?.joints
+            .map((j) =>
+                'id${j.id}${j.online ? '' : '(off)'} ${j.positionDegrees.toStringAsFixed(1)}°'
+                ' v${(j.velocityRadPerSec * 180 / math.pi).toStringAsFixed(1)}')
+            .join(', ') ??
+        '-';
+    final unparsed = _rxLastUnparsed == null
+        ? ''
+        : ' | 해석 못 한 줄: ${_rxLastUnparsed!.length > 80 ? '${_rxLastUnparsed!.substring(0, 80)}…' : _rxLastUnparsed}';
+    final perSec = 1000.0 / elapsedMs;
+    debugPrint('[ROBOT RX] ${(_rxLines * perSec).toStringAsFixed(0)}줄/s, '
+        'JSON ${(_rxFrames * perSec).toStringAsFixed(0)}/s | 모터각 $joints$unparsed');
+    _rxLines = 0;
+    _rxFrames = 0;
+    _rxLastUnparsed = null;
+    _rxSince = now;
+  }
+
   // 0903
   void initializeStream() {
     // 단일 구독: input은 single-subscription stream
@@ -205,6 +245,7 @@ class BluetoothService {
             if (telemetry != null) {
               _telemetryController.add(telemetry);
             }
+            _logReceived(line, telemetry);
           }
         }
       },
